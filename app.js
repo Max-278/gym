@@ -339,7 +339,8 @@
       var p = dayProgress(day);
       s += statCard('Streak', streak(), pl(streak(), 'session', 'sessions') + ' in a row', streak() ? 'good' : '', 'flame');
       s += statCard('This week', sessionsThisWeek(), 'of 4 planned', '', 'layers');
-      s += statCard('Sets today', p.done + '<small>/' + p.total + '</small>', p.pct + '% of the session', '', 'check');
+      var setsToday = setsDoneOn(todayKey());
+      s += statCard('Sets today', setsToday + '<small>/' + p.total + '</small>', p.total ? Math.round((setsToday / p.total) * 100) + '% of the session' : 'rest day', '', 'check');
       s += statCard('Volume', fmtVol(volumeOn(todayKey())), 'moved today', '', 'trend');
     } else if (view === 'today' && !day) {
       var nx = nextDay();
