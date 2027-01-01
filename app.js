@@ -268,7 +268,7 @@
     var ex = exById(id);
     if (!ex) { location.hash = '#/'; return; }
     var day = dayById(ex.day);
-    var html = topBar(day ? day.name : '');
+    var html = topBar('Day ' + ex.day + (day ? ' · ' + day.name : ''));
     html += '<div class="wrap">' +
       '<a class="back" href="#/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg>Back</a>' +
       '<div class="stage"><canvas id="c"></canvas><div class="loading" id="stageMsg">Loading the 3D model…</div><div class="hint">Drag to spin · pinch to zoom</div></div>' +
