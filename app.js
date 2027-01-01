@@ -1,6 +1,7 @@
 /* Training — dashboard build.
-   Data: data.js (plan, diet, 3D clip for each exercise). 3D: player.js (TalktoFit, MIT).
-   Everything logged stays on the device, in localStorage. */
+   Sessions can be done on any day; the site follows what you actually did.
+   Plan and diet: data.js. 3D: player.js (TalktoFit 3D Exercises, MIT).
+   Everything logged stays on this device, in localStorage. */
 
 (function () {
   'use strict';
@@ -18,28 +19,47 @@
   var WDS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  var player = null;
-  var calMonth = null;
+  var ROT = (PLAN && PLAN.rotation) || [1, 2, 3, 4, 5];
+  var player = null, calMonth = null, heroView = 'session', addPanel = false;
 
   /* ---------- storage ---------- */
   function readDb() {
-    try {
-      var d = JSON.parse(localStorage.getItem(KEY));
-      if (!d || typeof d !== 'object') d = {};
-      d.logs = d.logs || {};
-      d.photos = d.photos || {};
-      return d;
-    } catch (e) {
-      return { logs: {}, photos: {} };
-    }
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { d = null; }
+    if (!d || typeof d !== 'object') d = {};
+    if (!d.logs) d.logs = {};
+    if (!d.photos) d.photos = {};
+    if (!d.sessions) d.sessions = {};
+    if (!d.pick) d.pick = {};
+    if (!d.settings || typeof d.settings !== 'object') d.settings = {};
+    return d;
   }
   var db = readDb();
+  var _by = null;
   function save() {
+    _by = null;
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* full or private mode */ }
   }
+  function cfg() {
+    var s = db.settings;
+    return {
+      weekly: s.weekly || 4,
+      runMin: s.runMin || (PLAN.run ? PLAN.run.min : 15),
+      warmup: s.warmup !== false,
+      armsNudge: s.armsNudge !== false,
+      rest: typeof s.rest === 'number' ? s.rest : 0
+    };
+  }
+  function setCfg(k, v) { db.settings[k] = v; save(); }
+
+  /* ---------- dates ---------- */
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function keyOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function todayKey() { return keyOf(new Date()); }
+  function dateOfKey(k) { return new Date(k + 'T12:00:00'); }
+  function dayDiff(a, b) { return Math.round((dateOfKey(a) - dateOfKey(b)) / 86400000); }
+
+  /* ---------- plan lookups ---------- */
   function exById(id) {
     for (var i = 0; i < PLAN.exercises.length; i++) if (PLAN.exercises[i].id === id) return PLAN.exercises[i];
     return null;
@@ -48,39 +68,12 @@
     for (var i = 0; i < PLAN.days.length; i++) if (PLAN.days[i].id === id) return PLAN.days[i];
     return null;
   }
-  function dayFor(d) {
-    var wd = WD[d.getDay()];
-    for (var i = 0; i < PLAN.days.length; i++) if (PLAN.days[i].wd === wd) return PLAN.days[i];
-    return null;
-  }
-  function todayDay() { return dayFor(new Date()); }
-  function nextDay() {
-    var now = new Date();
-    for (var step = 1; step <= 7; step++) {
-      var d = new Date(now.getTime());
-      d.setDate(d.getDate() + step);
-      var day = dayFor(d);
-      if (day) return { day: day, at: d, inDays: step };
-    }
-    return null;
-  }
-  function logKey(exId) { return todayKey() + '|' + exId; }
-  function getLog(exId) { return db.logs[logKey(exId)] || null; }
-  function lastLog(exId) {
-    var best = null;
-    for (var k in db.logs) {
-      if (k.split('|')[1] !== exId) continue;
-      var l = db.logs[k];
-      if (!best || l.date > best.date) best = l;
-    }
-    return best;
-  }
-  function doneSets(exId) {
-    var l = getLog(exId);
-    if (!l) return 0;
-    var n = 0;
-    for (var i = 0; i < l.sets.length; i++) if (l.sets[i].done) n++;
-    return n;
+  function setsOf(ex) { return parseInt(ex.sets, 10) || 4; }
+  function restSeconds(ex) {
+    var c = cfg().rest;
+    if (c) return c;
+    var m = String(ex.rest).match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : 60;
   }
   function startWeight(ex) {
     var m = String(ex.start).match(/(\d+(?:\.\d+)?)\s*kg/g);
@@ -96,11 +89,6 @@
     var s = String(ex.reps).match(/(\d+)/);
     return s ? s[1] : '';
   }
-  function restSeconds(ex) {
-    var m = String(ex.rest).match(/(\d+)/);
-    return m ? parseInt(m[1], 10) : 60;
-  }
-  function setsOf(ex) { return parseInt(ex.sets, 10) || 4; }
   function kg(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
 
   /* ---------- what has been trained ---------- */
@@ -117,15 +105,169 @@
     }
     return out;
   }
-  var BYDATE = logsByDate();
-  function trainedOn(key) { return Boolean(BYDATE[key]); }
-  function plannedOn(d) { return Boolean(dayFor(d)); }
+  function bydate() { if (!_by) _by = logsByDate(); return _by; }
+  function sessionRec(key) { return db.sessions[key] || null; }
+  function ensureSession(key) {
+    if (!db.sessions[key]) db.sessions[key] = {};
+    return db.sessions[key];
+  }
+  function runOn(key) {
+    var s = sessionRec(key);
+    return (s && s.run && s.run.done) ? s.run : null;
+  }
+  function trainedOn(key) { return Boolean(bydate()[key]) || Boolean(runOn(key)); }
+  function loggedDayOn(key) {
+    var s = sessionRec(key);
+    if (s && s.day) return s.day;
+    var logs = bydate()[key];
+    if (!logs || !logs.length) return null;
+    for (var i = 0; i < logs.length; i++) {
+      var ex = exById(logs[i].ex);
+      if (ex && ex.day) return ex.day;
+    }
+    return null;
+  }
+  function lastTrainedKey() {
+    var keys = Object.keys(bydate()).sort();
+    for (var i = keys.length - 1; i >= 0; i--) if (trainedOn(keys[i])) return keys[i];
+    return null;
+  }
+  function nextSessionId() {
+    var k = lastTrainedKey();
+    if (!k) return ROT[0];
+    var d = loggedDayOn(k);
+    if (!d) return ROT[0];
+    var i = ROT.indexOf(d);
+    return ROT[(i + 1) % ROT.length];
+  }
+  function todaySessionId() {
+    var p = db.pick[todayKey()];
+    if (p !== undefined && p !== null) return p;
+    return nextSessionId();
+  }
+  function todayDay() { var id = todaySessionId(); return id ? dayById(id) : null; }
+  function extrasToday() {
+    var s = sessionRec(todayKey());
+    return (s && s.extras) ? s.extras : [];
+  }
+  function sessionExIds(day) {
+    if (!day) return [];
+    return day.exercises.concat(extrasToday());
+  }
+  function pickSession(id) {
+    db.pick[todayKey()] = id;
+    if (id) {
+      var s = ensureSession(todayKey());
+      // a session you already logged today keeps its label; an untouched day follows the pick
+      if (!s.day || !setsDoneOn(todayKey())) s.day = id;
+    }
+    save();
+    addPanel = false;
+    render();
+  }
+  function toggleExtra(id) {
+    var s = ensureSession(todayKey());
+    if (!s.day) s.day = todaySessionId();
+    if (!s.extras) s.extras = [];
+    var i = s.extras.indexOf(id);
+    if (i >= 0) s.extras.splice(i, 1); else s.extras.push(id);
+    save();
+    render();
+  }
+  function tickWarmup() {
+    var s = ensureSession(todayKey());
+    if (!s.day) s.day = todaySessionId();
+    s.warmup = !s.warmup;
+    save();
+    render();
+  }
+  function tickRun() {
+    var s = ensureSession(todayKey());
+    if (!s.day) s.day = todaySessionId();
+    if (!s.run) s.run = { min: cfg().runMin };
+    s.run.done = !s.run.done;
+    save();
+    render();
+  }
+  function setRunMin(v) {
+    var s = ensureSession(todayKey());
+    if (!s.run) s.run = { done: false };
+    s.run.min = Math.max(0, parseInt(v, 10) || 0);
+    save();
+  }
 
-  function sessionsThisMonth(y, m) {
+  /* ---------- logging ---------- */
+  function logKey(exId) { return todayKey() + '|' + exId; }
+  function getLog(exId) { return db.logs[logKey(exId)] || null; }
+  function logFor(exId, key) { return db.logs[key + '|' + exId] || null; }
+  function doneSets(exId) {
+    var l = getLog(exId);
+    if (!l) return 0;
     var n = 0;
-    for (var k in BYDATE) {
-      var p = k.split('-');
-      if (parseInt(p[0], 10) === y && parseInt(p[1], 10) === m + 1) n++;
+    for (var i = 0; i < l.sets.length; i++) if (l.sets[i].done) n++;
+    return n;
+  }
+  function lastLog(exId) {
+    var best = null;
+    for (var k in db.logs) {
+      if (k.split('|')[1] !== exId) continue;
+      var l = db.logs[k];
+      if (!best || l.date > best.date) best = l;
+    }
+    return best;
+  }
+  function historyFor(exId, limit) {
+    var rows = [];
+    for (var k in db.logs) {
+      if (k.split('|')[1] !== exId) continue;
+      var l = db.logs[k];
+      var top = 0, sets = 0, reps = 0;
+      for (var i = 0; i < l.sets.length; i++) {
+        var s = l.sets[i];
+        if (!s.done) continue;
+        sets++;
+        reps += parseFloat(s.r) || 0;
+        if (kg(s.w) > top) top = kg(s.w);
+      }
+      if (!sets) continue;
+      rows.push({ date: l.date, top: top, sets: sets, reps: reps });
+    }
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    return limit ? rows.slice(Math.max(0, rows.length - limit)) : rows;
+  }
+
+  /* ---------- progress maths ---------- */
+  function sessionProgress(day) {
+    var ids = sessionExIds(day);
+    var total = 0, done = 0, exDone = 0;
+    for (var i = 0; i < ids.length; i++) {
+      var ex = exById(ids[i]);
+      if (!ex) continue;
+      var t = setsOf(ex), d = doneSets(ex.id);
+      total += t;
+      done += d;
+      if (d >= t) exDone++;
+    }
+    return {
+      total: total, done: done, left: Math.max(0, total - done),
+      exDone: exDone, exCount: ids.length,
+      pct: total ? Math.round((done / total) * 100) : 0
+    };
+  }
+  function volumeOn(key) {
+    var logs = bydate()[key] || [], v = 0;
+    for (var i = 0; i < logs.length; i++) {
+      for (var j = 0; j < logs[i].sets.length; j++) {
+        var s = logs[i].sets[j];
+        if (s.done) v += kg(s.w) * (parseFloat(s.r) || 0);
+      }
+    }
+    return Math.round(v);
+  }
+  function setsDoneOn(key) {
+    var logs = bydate()[key] || [], n = 0;
+    for (var i = 0; i < logs.length; i++) {
+      for (var j = 0; j < logs[i].sets.length; j++) if (logs[i].sets[j].done) n++;
     }
     return n;
   }
@@ -142,54 +284,46 @@
     }
     return n;
   }
-  function streak() {
-    var d = new Date();
+  function sessionsThisMonth(y, m) {
     var n = 0;
-    for (var guard = 0; guard < 120; guard++) {
-      if (plannedOn(d)) {
-        if (trainedOn(keyOf(d))) n++;
-        else if (keyOf(d) !== todayKey()) break;
-      }
-      d.setDate(d.getDate() - 1);
+    var keys = Object.keys(bydate());
+    for (var i = 0; i < keys.length; i++) {
+      var p = keys[i].split('-');
+      if (parseInt(p[0], 10) === y && parseInt(p[1], 10) === m + 1 && trainedOn(keys[i])) n++;
+    }
+    for (var k in db.sessions) {
+      if (bydate()[k]) continue;
+      if (!runOn(k)) continue;
+      var q = k.split('-');
+      if (parseInt(q[0], 10) === y && parseInt(q[1], 10) === m + 1) n++;
     }
     return n;
-  }
-  /* kg moved today across every logged set */
-  function volumeOn(key) {
-    var logs = BYDATE[key] || [], v = 0;
-    for (var i = 0; i < logs.length; i++) {
-      for (var j = 0; j < logs[i].sets.length; j++) {
-        var s = logs[i].sets[j];
-        if (s.done) v += kg(s.w) * (parseFloat(s.r) || 0);
-      }
-    }
-    return Math.round(v);
-  }
-  function setsDoneOn(key) {
-    var logs = BYDATE[key] || [], n = 0;
-    for (var i = 0; i < logs.length; i++) {
-      for (var j = 0; j < logs[i].sets.length; j++) if (logs[i].sets[j].done) n++;
-    }
-    return n;
-  }
-  function dayProgress(day) {
-    var total = 0, done = 0;
-    for (var i = 0; i < day.exercises.length; i++) {
-      var ex = exById(day.exercises[i]);
-      total += setsOf(ex);
-      done += doneSets(ex.id);
-    }
-    return { total: total, done: done, pct: total ? Math.round((done / total) * 100) : 0 };
   }
   function fmtVol(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 't' : n + ' kg'; }
   function pl(n, one, many) { return n === 1 ? one : many; }
+  function sessionNameOn(key) {
+    var d = loggedDayOn(key);
+    var day = d ? dayById(d) : null;
+    return day ? day.name : 'Session';
+  }
+  function lastSessionText() {
+    var k = lastTrainedKey();
+    if (!k) return null;
+    var diff = dayDiff(todayKey(), k);
+    return {
+      name: sessionNameOn(k),
+      detail: setsDoneOn(k) + ' sets · ' + fmtVol(volumeOn(k)) + (runOn(k) ? ' · ' + runOn(k).min + ' min run' : ''),
+      when: diff === 0 ? 'today' : diff === 1 ? 'yesterday' : diff + ' days ago'
+    };
+  }
 
   /* ---------- theme ---------- */
   function setTheme(t) {
     document.documentElement.setAttribute('data-theme', t);
-    document.getElementById('themeName').textContent = t === 'dark' ? 'Dark' : 'Light';
+    var nm = document.getElementById('themeName');
+    if (nm) nm.textContent = t === 'dark' ? 'Dark' : 'Light';
     var ic = document.getElementById('themeIcon');
-    ic.innerHTML = t === 'dark'
+    if (ic) ic.innerHTML = t === 'dark'
       ? '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'
       : '<circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>';
     var meta = document.querySelector('meta[name="theme-color"]');
@@ -204,9 +338,11 @@
     if (q) saved = q;
     setTheme(saved);
   }
-  document.getElementById('themeBtn').addEventListener('click', function () {
+  function toggleTheme() {
     setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
-  });
+    if (route().view === 'settings') render();
+  }
+  document.getElementById('themeBtn').addEventListener('click', toggleTheme);
 
   /* ---------- icons ---------- */
   function icon(name) {
@@ -215,16 +351,24 @@
       plan: '<path d="M4 7h16M4 12h16M4 17h10"/>',
       calendar: '<rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M8 3.5v4M16 3.5v4M3.5 10.5h17"/>',
       diet: '<path d="M4 12h16a8 8 0 0 1-16 0z"/><path d="M9 8.5c0-1.5 1.3-1.8 1.3-3M14 8.5c0-1.5 1.3-1.8 1.3-3"/>',
+      settings: '<path d="M4 7h8M17 7h3M4 12h3M12 12h8M4 17h11M20 17h0"/><circle cx="14.5" cy="7" r="2.2"/><circle cx="9.5" cy="12" r="2.2"/><circle cx="17.5" cy="17" r="2.2"/>',
       dumbbell: '<path d="M6.5 8v8M17.5 8v8M3.5 10v4M20.5 10v4M6.5 12h11"/>',
       flame: '<path d="M12 3.5c3 3.2 5 5.6 5 8.6a5 5 0 0 1-10 0c0-3 2-5.4 5-8.6z"/>',
+      run: '<circle cx="14.5" cy="4.6" r="1.7"/><path d="M8 21l2.6-5.2 2.4-2.3-1-4.6-3.2 1.6L7 13"/><path d="M12.5 9.2l3.6 2 .9 4M15.6 11.2l2.9-1"/>',
+      warm: '<path d="M4 16.5h16M4 12h16M4 7.5h16"/>',
       trend: '<path d="M4 16.5 9 11l3.5 3.5L20 7"/><path d="M15.5 7H20v4.5"/>',
       layers: '<path d="M12 4 4 8l8 4 8-4-8-4z"/><path d="M4 12.5l8 4 8-4"/>',
       check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
       chevron: '<path d="M9 5l7 7-7 7"/>',
       back: '<path d="M15 5l-7 7 7 7"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
+      x: '<path d="M6 6l12 12M18 6L6 18"/>',
+      swap: '<path d="M4 8h12l-3-3M20 16H8l3 3"/>',
       clock: '<circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 1.8"/>',
       target: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/>',
+      trash: '<path d="M5 7h14M9.5 7V5h5v2M7 7l1 13h8l1-13"/>',
+      download: '<path d="M12 4v11M8 11l4 4 4-4M5 19h14"/>',
+      upload: '<path d="M12 20V9M8 12l4-4 4 4M5 5h14"/>',
       info: '<circle cx="12" cy="12" r="8.2"/><path d="M12 11v5.5M12 7.8v.6"/>'
     };
     return '<svg viewBox="0 0 24 24">' + (p[name] || p.info) + '</svg>';
@@ -234,6 +378,10 @@
   var restEl = document.getElementById('rest');
   var restT = document.getElementById('restT');
   var restLeft = 0, restTimer = null;
+  function paintRest() {
+    var m = Math.floor(restLeft / 60), s = restLeft % 60;
+    restT.textContent = m + ':' + pad(s);
+  }
   function startRest(sec) {
     restLeft = sec;
     paintRest();
@@ -244,10 +392,6 @@
       if (restLeft <= 0) { stopRest(); return; }
       paintRest();
     }, 1000);
-  }
-  function paintRest() {
-    var m = Math.floor(restLeft / 60), s = restLeft % 60;
-    restT.textContent = m + ':' + pad(s);
   }
   function stopRest() {
     clearInterval(restTimer);
@@ -263,6 +407,7 @@
     if (h === '/plan') return { view: 'plan' };
     if (h === '/calendar') return { view: 'calendar' };
     if (h === '/diet') return { view: 'diet' };
+    if (h === '/settings') return { view: 'settings' };
     return { view: 'today' };
   }
   function teardown() {
@@ -283,7 +428,7 @@
       '<div class="n">' + value + '</div>' +
       (note ? '<div class="note ' + (cls || '') + '">' + note + '</div>' : '') + '</div>';
   }
-  function exerciseRow(ex, rightBadge) {
+  function exerciseRow(ex, rightBadge, removable) {
     var done = doneSets(ex.id), total = setsOf(ex);
     var last = lastLog(ex.id);
     var sub = total + ' × ' + ex.reps + ' · start ' + ex.start;
@@ -299,31 +444,32 @@
       else if (done) badge = '<span class="badge b-amber">' + done + ' of ' + total + '</span>';
       else badge = '<span class="badge b-grey">' + total + ' sets</span>';
     }
-    return '<li><a class="li" href="#/ex/' + ex.id + '">' +
+    return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
-      '<span class="li-main"><b>' + ex.name + '</b><small>' + sub + '</small></span>' +
-      '<span class="li-right">' + badge + '</span>' +
-      '</a></li>';
+      '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
+      '<span class="li-right">' + badge +
+      (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
+      '</span></div></li>';
   }
   function activityCard(limit) {
-    var keys = Object.keys(BYDATE).sort().reverse().slice(0, limit || 4);
+    var keys = Object.keys(bydate()).sort().reverse().slice(0, limit || 4);
     var html = '<div class="card"><div class="card-head"><h3>Recent activity</h3>' +
       '<span class="live"><i></i>saved</span></div><ul class="act">';
     if (!keys.length) {
       html += '<li><span class="dot b"></span><span class="tx"><b>Nothing logged yet</b><small>Open an exercise and tick your sets</small></span></li>';
     }
     for (var i = 0; i < keys.length; i++) {
-      var k = keys[i], logs = BYDATE[k];
-      var d = new Date(k + 'T12:00:00');
-      var day = dayFor(d);
-      var sets = setsDoneOn(k), vol = volumeOn(k);
+      var k = keys[i], d = dateOfKey(k);
+      var sets = setsDoneOn(k), vol = volumeOn(k), run = runOn(k);
       html += '<li><span class="dot ' + (i === 0 ? 'g' : 'a') + '"></span><span class="tx">' +
-        '<b>' + (day ? day.name : 'Session') + '</b>' +
-        '<small>' + WD[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' · ' + sets + ' sets · ' + fmtVol(vol) + '</small></span></li>';
+        '<b>' + sessionNameOn(k) + '</b>' +
+        '<small>' + WD[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' · ' + sets + ' sets · ' + fmtVol(vol) +
+        (run ? ' · ' + run.min + ' min run' : '') + '</small></span></li>';
     }
     html += '</ul></div>';
     return html;
   }
+
   function sideStats(view, day) {
     if (view === 'ex') return '';
     return '<div class="stats">' + statsInner(view, day) + '</div>';
@@ -333,52 +479,61 @@
     return '<div class="stats mobile-stats">' + statsInner(view, day) + '</div>';
   }
   function statsInner(view, day) {
-    var today = new Date();
+    var now = new Date();
+    var c = cfg();
     var s = '';
-    if (view === 'today' && day) {
-      var p = dayProgress(day);
-      s += statCard('Streak', streak(), pl(streak(), 'session', 'sessions') + ' in a row', streak() ? 'good' : '', 'flame');
-      s += statCard('This week', sessionsThisWeek(), 'of 4 planned', '', 'layers');
-      var setsToday = setsDoneOn(todayKey());
-      s += statCard('Sets today', setsToday + '<small>/' + p.total + '</small>', p.total ? Math.round((setsToday / p.total) * 100) + '% of the session' : 'rest day', '', 'check');
-      s += statCard('Volume', fmtVol(volumeOn(todayKey())), 'moved today', '', 'trend');
-    } else if (view === 'today' && !day) {
-      var nx = nextDay();
-      s += statCard('Streak', streak(), pl(streak(), 'session', 'sessions') + ' in a row', streak() ? 'good' : '', 'flame');
-      s += statCard('This week', sessionsThisWeek(), 'of 4 planned', '', 'layers');
-      s += statCard('Last session', lastSessionText() ? lastSessionText().when : 'none', lastSessionText() ? lastSessionText().name : 'nothing logged', '', 'clock');
-      s += statCard('Next up', nx ? (nx.inDays === 1 ? 'Tomorrow' : nx.inDays + 'd') : '—', nx ? nx.day.name : '', '', 'target');
-    } else {
-      s += statCard('Sessions', sessionsThisMonth(today.getFullYear(), today.getMonth()), 'in ' + MONF[today.getMonth()], '', 'layers');
-      s += statCard('This week', sessionsThisWeek(), 'of 4 planned', '', 'check');
-      s += statCard('Streak', streak(), pl(streak(), 'session', 'sessions') + ' in a row', streak() ? 'good' : '', 'flame');
+    if (view === 'today') {
+      var p = sessionProgress(day);
+      var run = runOn(todayKey());
+      var last = lastSessionText();
+      s += statCard('This week', sessionsThisWeek() + '<small>/' + c.weekly + '</small>', 'sessions logged', sessionsThisWeek() >= c.weekly ? 'good' : '', 'layers');
+      s += statCard('Session sets', p.done + '<small>/' + p.total + '</small>', p.total ? p.left + ' left to log' : 'rest day', '', 'check');
+      s += statCard('Run', run ? run.min + ' <small>min</small>' : '—', run ? 'done today' : c.runMin + ' min after the session', run ? 'good' : '', 'run');
+      s += statCard('Last session', last ? last.when : 'none', last ? last.name : 'nothing logged yet', '', 'clock');
+    } else if (view === 'settings') {
+      s += statCard('Sessions', sessionsThisMonth(now.getFullYear(), now.getMonth()), 'in ' + MONF[now.getMonth()], '', 'layers');
+      s += statCard('This week', sessionsThisWeek() + '<small>/' + cfg().weekly + '</small>', 'of target', '', 'check');
+      s += statCard('Streak', streakWeeks() + '<small> wks</small>', 'weeks with a session', '', 'flame');
       s += statCard('Volume', fmtVol(volumeOn(todayKey())), 'today', '', 'trend');
+    } else {
+      s += statCard('Sessions', sessionsThisMonth(now.getFullYear(), now.getMonth()), 'in ' + MONF[now.getMonth()], '', 'layers');
+      s += statCard('This week', sessionsThisWeek() + '<small>/' + cfg().weekly + '</small>', 'of target', '', 'check');
+      var last2 = lastSessionText();
+      s += statCard('Last session', last2 ? last2.when : 'none', last2 ? last2.name : 'nothing logged', '', 'clock');
+      s += statCard('Next up', nextDayName(), 'in the rotation', '', 'target');
     }
     return s;
   }
-  function lastSessionText() {
-    var keys = Object.keys(BYDATE).sort();
-    if (!keys.length) return null;
-    var k = keys[keys.length - 1];
-    var logs = BYDATE[k];
-    var day = dayFor(new Date(k + 'T12:00:00'));
-    var n = setsDoneOn(k);
-    var d = new Date(k + 'T12:00:00');
-    var days = Math.round((new Date(todayKey() + 'T12:00:00') - d) / 86400000);
-    return {
-      name: day ? day.name : 'Session',
-      detail: logs.length + ' exercises · ' + n + ' sets',
-      when: days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'
-    };
+  function streakWeeks() {
+    var n = 0;
+    var d = new Date();
+    for (var w = 0; w < 52; w++) {
+      var hit = 0;
+      for (var i = 0; i < 7; i++) {
+        var x = new Date(d.getTime());
+        x.setDate(x.getDate() - i);
+        if (trainedOn(keyOf(x))) hit++;
+      }
+      if (hit) n++; else break;
+      d.setDate(d.getDate() - 7);
+    }
+    return n;
+  }
+  function nextDayName() {
+    var id = todayDay() ? todaySessionId() : nextSessionId();
+    var day = dayById(id);
+    return day ? day.name : '—';
   }
 
   /* ---------- nav ---------- */
   function paintNav(view, day) {
+    var p = sessionProgress(day);
     var items = [
-      { id: 'today', label: 'Today', href: '#/', icon: 'today', count: day ? (dayProgress(day).total - dayProgress(day).done) : '' },
+      { id: 'today', label: 'Today', href: '#/', icon: 'today', count: p.left ? p.left : '' },
       { id: 'plan', label: 'Plan', href: '#/plan', icon: 'plan', count: PLAN.days.length },
       { id: 'calendar', label: 'Calendar', href: '#/calendar', icon: 'calendar', count: sessionsThisMonth(new Date().getFullYear(), new Date().getMonth()) },
-      { id: 'diet', label: 'Diet', href: '#/diet', icon: 'diet', count: '' }
+      { id: 'diet', label: 'Diet', href: '#/diet', icon: 'diet', count: '' },
+      { id: 'settings', label: 'Settings', href: '#/settings', icon: 'settings', count: '' }
     ];
     var html = '<div class="navsec">Train</div>';
     for (var i = 0; i < items.length; i++) {
@@ -392,27 +547,25 @@
     var title = document.getElementById('startTitle');
     var note = document.getElementById('startNote');
     if (day) {
-      var p = dayProgress(day);
       title.textContent = day.name;
-      note.textContent = p.done ? p.done + ' of ' + p.total + ' sets logged.' : 'Today at ' + day.time + ' · ' + day.exercises.length + ' exercises.';
+      note.textContent = p.done ? p.done + ' of ' + p.total + ' sets logged, ' + p.left + ' to go.' : p.exCount + ' exercises, warm-up first, run last.';
       startBtn.textContent = p.done ? 'Continue session' : 'Start session';
       startBtn.onclick = function () { openNextExercise(day); };
     } else {
-      var nx = nextDay();
       title.textContent = 'Rest day';
-      note.textContent = nx ? nx.day.name + ' ' + (nx.inDays === 1 ? 'tomorrow' : 'in ' + nx.inDays + ' days') + ' · ' + nx.day.time : 'Two rest days a week are part of the plan.';
-      startBtn.textContent = nx ? 'Preview next' : 'Open plan';
-      startBtn.onclick = function () { location.hash = nx ? '#/ex/' + nx.day.exercises[0] : '#/plan'; };
+      note.textContent = 'Next in the rotation: ' + nextDayName() + '. You can train anyway, just pick a session.';
+      startBtn.textContent = 'Pick a session';
+      startBtn.onclick = function () { location.hash = '#/'; pickSession(nextSessionId()); };
     }
   }
   function openNextExercise(day) {
-    for (var i = 0; i < day.exercises.length; i++) {
-      var ex = exById(day.exercises[i]);
-      if (doneSets(ex.id) < setsOf(ex)) { location.hash = '#/ex/' + ex.id; return; }
+    var ids = sessionExIds(day);
+    for (var i = 0; i < ids.length; i++) {
+      var ex = exById(ids[i]);
+      if (ex && doneSets(ex.id) < setsOf(ex)) { location.hash = '#/ex/' + ex.id; return; }
     }
-    location.hash = '#/ex/' + day.exercises[0];
+    if (ids.length) location.hash = '#/ex/' + ids[0];
   }
-
   function render() {
     teardown();
     var r = route();
@@ -423,12 +576,12 @@
     if (r.view === 'plan') return renderPlan(day);
     if (r.view === 'calendar') return renderCalendar();
     if (r.view === 'diet') return renderDiet();
+    if (r.view === 'settings') return renderSettings(day);
     return renderToday(day);
   }
 
   /* ---------- today ---------- */
   function heroChart(day) {
-    /* three views of the same data: the session itself, the week, the month */
     var now = new Date();
     if (heroView === 'week') {
       var dow = (now.getDay() + 6) % 7;
@@ -439,13 +592,10 @@
         var d = new Date(monday.getTime());
         d.setDate(d.getDate() + i);
         var k = keyOf(d);
-        var plan = plannedOn(d);
         var done = trainedOn(k);
-        var ghost = plan ? 100 : 6;
-        var hgt = done ? 100 : 0;
         bars += '<div class="bar' + (k === todayKey() ? ' today' : '') + '"><div class="track">' +
-          '<i class="ghost" style="height:' + ghost + '%"></i>' +
-          (hgt ? '<i class="fill" style="height:' + hgt + '%"></i>' : '') +
+          '<i class="ghost" style="height:100%"></i>' +
+          (done ? '<i class="fill" style="height:100%"></i>' : '') +
           '</div><span class="bl">' + WDS[i] + '</span></div>';
       }
       return bars;
@@ -454,73 +604,70 @@
       var y = now.getFullYear(), m = now.getMonth();
       var daysIn = new Date(y, m + 1, 0).getDate();
       var buckets = Math.ceil(daysIn / 7), bars2 = '';
+      var target = cfg().weekly;
       for (var b = 0; b < buckets; b++) {
-        var trained = 0, planned = 0;
+        var trained = 0;
         for (var dd = b * 7 + 1; dd <= Math.min(daysIn, (b + 1) * 7); dd++) {
-          var dt = new Date(y, m, dd);
-          if (plannedOn(dt)) planned++;
-          if (trainedOn(keyOf(dt))) trained++;
+          if (trainedOn(keyOf(new Date(y, m, dd)))) trained++;
         }
-        var hgt2 = planned ? Math.round((trained / planned) * 100) : 0;
+        var hgt2 = Math.min(100, Math.round((trained / target) * 100));
         bars2 += '<div class="bar"><div class="track">' +
-          '<i class="ghost" style="height:' + (planned ? 100 : 6) + '%"></i>' +
+          '<i class="ghost" style="height:100%"></i>' +
           (hgt2 ? '<i class="fill" style="height:' + hgt2 + '%"></i>' : '') +
           '</div><span class="bl">' + (b * 7 + 1) + '–' + Math.min(daysIn, (b + 1) * 7) + '</span></div>';
       }
       return bars2;
     }
     if (!day) {
-      /* rest day: show the week so the panel is never empty */
-      var dow2 = (now.getDay() + 6) % 7;
-      var mon2 = new Date(now.getTime());
-      mon2.setDate(mon2.getDate() - dow2);
-      var bars3 = '';
-      for (var j = 0; j < 7; j++) {
-        var d2 = new Date(mon2.getTime());
-        d2.setDate(d2.getDate() + j);
-        var k2 = keyOf(d2), plan2 = plannedOn(d2), done2 = trainedOn(k2);
-        bars3 += '<div class="bar' + (k2 === todayKey() ? ' today' : '') + '"><div class="track">' +
-          '<i class="ghost" style="height:' + (plan2 ? 100 : 6) + '%"></i>' +
-          (done2 ? '<i class="fill" style="height:100%"></i>' : '') +
-          '</div><span class="bl">' + WDS[j] + '</span></div>';
+      var out0 = '';
+      var rot = ROT;
+      for (var r = 0; r < rot.length; r++) {
+        var dy = dayById(rot[r]);
+        out0 += '<div class="bar"><div class="track"><i class="ghost" style="height:100%"></i></div>' +
+          '<span class="bl">' + dy.name.split(' ')[0] + '</span></div>';
       }
-      return bars3;
+      return out0;
     }
+    var ids = sessionExIds(day);
     var out = '';
-    for (var e = 0; e < day.exercises.length; e++) {
-      var ex = exById(day.exercises[e]);
+    for (var e = 0; e < ids.length; e++) {
+      var ex = exById(ids[e]);
+      if (!ex) continue;
       var total = setsOf(ex), dn = doneSets(ex.id);
       var hgt3 = total ? Math.round((dn / total) * 100) : 0;
-      var label = ex.name.split(' ')[0];
       out += '<div class="bar"><div class="track"><i class="ghost" style="height:100%"></i>' +
         (hgt3 ? '<i class="fill" style="height:' + hgt3 + '%"></i>' : '') +
-        '</div><span class="bl">' + label + '</span></div>';
+        '</div><span class="bl">' + ex.name.split(' ')[0] + '</span></div>';
     }
+    var run = runOn(todayKey());
+    out += '<div class="bar"><div class="track"><i class="ghost" style="height:100%"></i>' +
+      (run ? '<i class="fill" style="height:100%"></i>' : '') +
+      '</div><span class="bl">Run</span></div>';
     return out;
   }
-  var heroView = 'session';
 
   function heroBlock(day) {
     var now = new Date();
+    var c = cfg();
     var big, sub, label;
     if (heroView === 'week') {
       var n = sessionsThisWeek();
       label = 'Sessions this week';
-      big = n + '<small>/4</small>';
+      big = n + '<small>/' + c.weekly + '</small>';
       sub = 'Monday to today · ' + fmtVol(volumeOn(todayKey())) + ' moved today';
     } else if (heroView === 'month') {
       label = 'Sessions in ' + MONF[now.getMonth()];
       big = String(sessionsThisMonth(now.getFullYear(), now.getMonth()));
-      sub = 'Planned four a week · ' + streak() + ' in a row';
+      sub = 'Target ' + c.weekly + ' a week · ' + streakWeeks() + ' weeks with a session';
     } else if (day) {
-      var p = dayProgress(day);
+      var p = sessionProgress(day);
       label = 'Session progress';
       big = p.done + '<small>/' + p.total + ' sets</small>';
-      sub = day.name + ' · ' + day.time + ' · ' + day.exercises.length + ' exercises';
+      sub = day.name + ' · ' + p.exDone + ' of ' + p.exCount + ' exercises done · ' + c.runMin + ' min run to finish';
     } else {
       label = 'Rest day';
-      big = '0<small> sets</small>';
-      sub = 'Two rest days a week are part of the plan';
+      big = '—';
+      sub = 'Next in the rotation: ' + nextDayName();
     }
     return '<section class="hero">' +
       '<div class="hero-top"><div><div class="hero-label">' + label + '</div>' +
@@ -531,43 +678,132 @@
       '<button data-v="month"' + (heroView === 'month' ? ' aria-pressed="true"' : '') + '>Month</button>' +
       '</div></div>' +
       '<div class="hero-chart">' + heroChart(day) + '</div>' +
-      '<div class="hero-foot"><span><i class="d1"></i>Logged</span><span><i class="d2"></i>Planned</span></div>' +
+      '<div class="hero-foot"><span><i class="d1"></i>Logged</span><span><i class="d2"></i>' + (heroView === 'month' ? 'Target' : 'Planned') + '</span></div>' +
       '</section>';
+  }
+
+  function pickRow(day) {
+    var cur = todaySessionId();
+    var html = '<div class="pickrow">';
+    for (var i = 0; i < PLAN.days.length; i++) {
+      var d = PLAN.days[i];
+      html += '<button data-pick="' + d.id + '"' + (cur === d.id ? ' aria-pressed="true"' : '') + '>' + d.name +
+        '<em>' + d.exercises.length + '</em></button>';
+    }
+    html += '<button data-pick="0"' + (cur === 0 ? ' aria-pressed="true"' : '') + '>Rest</button>';
+    return html + '</div>';
+  }
+
+  function addOnButton(id) {
+    var ex = exById(id);
+    if (!ex) return '';
+    var on = extrasToday().indexOf(id) >= 0;
+    return '<button data-add="' + id + '"' + (on ? ' class="added"' : '') + '>' + ex.name +
+      '<span>' + ex.sets + '×' + ex.reps + '</span></button>';
+  }
+  function addOnsBlock(day) {
+    var ex = extrasToday();
+    var c = cfg();
+    var html = '<div style="padding:0 var(--s4) var(--s4)">';
+    if (!addPanel) {
+      html += '<button class="btn ghost" id="addToggle" style="width:100%;justify-content:center">' +
+        icon('plus') + ' Add arms + abs to this session</button>';
+      if (c.armsNudge && !ex.length && day && day.id !== 5) {
+        html += '<div class="nudge">' + icon('target') +
+          '<span><b>Arms are the priority.</b> Two arm moves after the last exercise is about 10 minutes, and it is what makes them grow.</span></div>';
+      }
+    } else {
+      html += '<div class="optlabel" style="padding-top:var(--s3)">Arms · priority</div><div class="addgrid">';
+      for (var i = 0; i < PLAN.addons.arms.length; i++) html += addOnButton(PLAN.addons.arms[i]);
+      html += '</div><div class="optlabel">Abs</div><div class="addgrid">';
+      for (var j = 0; j < PLAN.addons.abs.length; j++) html += addOnButton(PLAN.addons.abs[j]);
+      html += '</div><div class="optlabel">Also in the plan</div><div class="addgrid">';
+      for (var k = 0; k < PLAN.addons.extra.length; k++) html += addOnButton(PLAN.addons.extra[k]);
+      html += '</div><button class="btn" id="addToggle" style="width:100%;justify-content:center;margin-top:var(--s3)">Done</button>';
+    }
+    return html + '</div>';
+  }
+  function warmRow() {
+    var s = sessionRec(todayKey());
+    var on = Boolean(s && s.warmup);
+    var w = PLAN.warmup;
+    return '<div class="step' + (on ? ' on' : '') + '">' +
+      '<span class="ic">' + icon('flame') + '</span>' +
+      '<div class="tx"><b>' + w.title + ' · ' + w.minutes + ' min</b>' +
+      '<small>' + w.items[0] + '</small></div>' +
+      '<button class="tick" id="warmTick" aria-label="Mark warm-up done">' + icon('check') + '</button></div>';
+  }
+  function runRow() {
+    var s = sessionRec(todayKey());
+    var run = (s && s.run) || null;
+    var c = cfg();
+    var min = run && run.min ? run.min : c.runMin;
+    var done = Boolean(run && run.done);
+    var r = PLAN.run || { min: 15, max: 20, speed: 4, incline: 15 };
+    return '<div class="step' + (done ? ' on' : '') + '">' +
+      '<span class="ic">' + icon('run') + '</span>' +
+      '<div class="tx"><b>' + r.title + ' · ' + r.min + '–' + r.max + ' min</b>' +
+      '<small>Speed ' + r.speed + ', incline ' + r.incline + '. Walk 2 minutes at the end.</small></div>' +
+      '<input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + min + '" id="runMin" aria-label="Minutes run">' +
+      '<button class="tick" id="runTick" aria-label="Mark run done">' + icon('check') + '</button></div>';
   }
 
   function renderToday(day) {
     var now = new Date();
+    var c = cfg();
     var dateLine = WD[now.getDay()] + ' ' + now.getDate() + ' ' + MON[now.getMonth()];
-    var html = phead(day ? day.name : 'Rest day', dateLine + (day ? ' · ' + day.time + ' · ' + day.exercises.length + ' exercises' : ' · next session ' + (nextDay() ? nextDay().day.wd : '—')),
-      '<button class="btn" id="headStart">' + (day ? (dayProgress(day).done ? 'Continue' : 'Start session') : 'Open plan') + icon('plus') + '</button>');
+    var ids = sessionExIds(day);
+    var p = sessionProgress(day);
+    var title = day ? day.name : 'Rest day';
+    var sub = day
+      ? dateLine + ' · ' + ids.length + ' exercises · warm-up first, ' + c.runMin + ' min run last'
+      : dateLine + ' · rest is part of the plan. Pick a session below if you feel good.';
+    var acts = '<button class="btn ghost" id="headSwap">Swap' + icon('swap') + '</button>';
+    if (day) acts += '<button class="btn" id="headStart">' + (p.done ? 'Continue' : 'Start') + icon('plus') + '</button>';
+    var html = phead(title, sub, acts);
     html += mobileStats('today', day);
     html += heroBlock(day);
 
+    html += '<div class="card" style="margin-top:var(--s4)">' +
+      cardHead('Which session today?', null, null, '<span class="li-date">tap to change</span>') +
+      '<div style="padding:2px var(--s4) 0"><div class="hint">Any session on any day. Until you pick, Today shows the next one in the rotation.</div></div>' +
+      pickRow(day) + '</div>';
+
     if (day) {
-      html += '<div class="card" style="margin-top:var(--s4)">' + cardHead('Exercises', 'Full plan', '#/plan') +
-        '<ul class="list">';
-      for (var i = 0; i < day.exercises.length; i++) html += exerciseRow(exById(day.exercises[i]));
-      html += '</ul></div>';
-      html += '<p class="credit">10 minutes of warm-up before the first lift, and the first set of every exercise is an easy one. Finish with 15 minutes on the treadmill, speed 4.0, incline 15.</p>';
-    } else {
-      var nx = nextDay();
-      var last = lastSessionText();
-      if (nx) {
-        html += '<div class="card" style="margin-top:var(--s4)">' + cardHead('Next session', 'View plan', '#/plan',
-          '<span class="badge b-blue">' + nx.day.wd + ' · ' + nx.day.time + '</span>') +
-          '<ul class="list">';
-        for (var j = 0; j < nx.day.exercises.length; j++) {
-          var ex = exById(nx.day.exercises[j]);
-          html += '<li><a class="li" href="#/ex/' + ex.id + '"><span class="chip">' + icon('dumbbell') + '</span>' +
-            '<span class="li-main"><b>' + ex.name + '</b><small>' + ex.sets + ' × ' + ex.reps + ' · start ' + ex.start + '</small></span></a></li>';
-        }
-        html += '</ul></div>';
+      html += '<div class="card">' +
+        cardHead('Today\'s session', null, null, '<span class="li-date">' + p.done + ' of ' + p.total + ' sets</span>') +
+        '<div class="prog"><div class="bar2"><i style="width:' + p.pct + '%"></i></div>' +
+        '<div class="lab"><span>' + p.exDone + ' of ' + p.exCount + ' exercises done</span><span>' + p.left + ' sets left</span></div></div>';
+      if (c.warmup) html += warmRow();
+      html += '<ul class="list" style="margin-top:var(--s3)">';
+      for (var i = 0; i < ids.length; i++) {
+        var ex = exById(ids[i]);
+        if (!ex) continue;
+        var isExtra = day.exercises.indexOf(ex.id) < 0;
+        html += exerciseRow(ex, null, isExtra);
       }
+      html += '</ul>';
+      html += addOnsBlock(day);
+      html += runRow();
+      html += '</div>';
+      html += '<p class="credit">Order: warm-up, the exercises in the order listed, any arm or ab moves you added, then the run. The first set of every exercise is an easy one.</p>';
+    } else {
+      var nx = nextSessionId();
+      var nd = dayById(nx);
+      html += '<div class="card">' + cardHead('Next in the rotation', 'View plan', '#/plan',
+        '<span class="badge b-blue">' + nd.name + '</span>') + '<ul class="list">';
+      for (var j = 0; j < nd.exercises.length; j++) {
+        var ex2 = exById(nd.exercises[j]);
+        html += '<li><a class="li" href="#/ex/' + ex2.id + '"><span class="chip">' + icon('dumbbell') + '</span>' +
+          '<span class="li-main"><b>' + ex2.name + '</b><small>' + ex2.sets + ' × ' + ex2.reps + ' · start ' + ex2.start + '</small></span></a></li>';
+      }
+      html += '</ul></div>';
+      var last = lastSessionText();
       if (last) {
         html += '<div class="card">' + cardHead('Last session') +
           '<div class="card-body"><div style="display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline">' +
           '<b style="font-size:14px">' + last.name + '</b><span class="li-date">' + last.when + '</span></div>' +
-          '<div class="hint" style="margin-top:4px">' + last.detail + ' · ' + fmtVol(volumeOn(Object.keys(BYDATE).sort().pop())) + '</div></div></div>';
+          '<div class="hint" style="margin-top:4px">' + last.detail + '</div></div></div>';
       }
       html += '<p class="credit">Two rest days a week are part of the plan. Walk, eat, sleep. The form guides are on the Plan tab if you want a head start.</p>';
     }
@@ -582,24 +818,54 @@
       });
     }
     var hs = document.getElementById('headStart');
-    if (hs) hs.addEventListener('click', function () {
-      if (day) openNextExercise(day);
-      else location.hash = '#/plan';
+    if (hs) hs.addEventListener('click', function () { if (day) openNextExercise(day); });
+    var sw = document.getElementById('headSwap');
+    if (sw) sw.addEventListener('click', function () {
+      var card = app.querySelector('.pickrow');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
-
+    var picks = app.querySelectorAll('[data-pick]');
+    for (var q = 0; q < picks.length; q++) {
+      picks[q].addEventListener('click', function () { pickSession(parseInt(this.getAttribute('data-pick'), 10)); });
+    }
+    var rms = app.querySelectorAll('[data-rm]');
+    for (var r = 0; r < rms.length; r++) {
+      rms[r].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        toggleExtra(this.getAttribute('data-rm'));
+      });
+    }
+    var at = document.getElementById('addToggle');
+    if (at) at.addEventListener('click', function () { addPanel = !addPanel; render(); });
+    var adds = app.querySelectorAll('[data-add]');
+    for (var a = 0; a < adds.length; a++) {
+      adds[a].addEventListener('click', function () { toggleExtra(this.getAttribute('data-add')); });
+    }
+    var wt = document.getElementById('warmTick');
+    if (wt) wt.addEventListener('click', tickWarmup);
+    var rt = document.getElementById('runTick');
+    if (rt) rt.addEventListener('click', tickRun);
+    var rm = document.getElementById('runMin');
+    if (rm) {
+      rm.addEventListener('input', function () { setRunMin(this.value); });
+      rm.addEventListener('blur', function () { render(); });
+    }
     side.innerHTML = sideStats('today', day) + activityCard(5);
   }
 
   /* ---------- plan ---------- */
   function renderPlan(day) {
-    var html = phead('Plan', 'Legs Mon · chest Tue · back Thu · shoulders and arms Fri · core and run Sat',
+    var c = cfg();
+    var cur = todaySessionId();
+    var html = phead('Plan', 'Four main days of four exercises each, plus an abs and arms day. Any session, any day.',
       '<button class="btn ghost" id="planToday">Today</button>');
     for (var i = 0; i < PLAN.days.length; i++) {
       var d = PLAN.days[i];
-      var isToday = day && day.id === d.id;
-      var right = isToday ? '<span class="badge b-blue">Today</span>' : (d.id === 5 ? '<span class="badge b-grey">Optional</span>' : '');
-      html += '<div class="card">' + cardHead(d.name, null, null, right) +
-        '<div style="padding:2px var(--s4) 0"><div class="hint">' + d.wd + ' · ' + d.time + ' · ' + d.exercises.length + ' exercises</div></div>' +
+      var badge = cur === d.id ? '<span class="badge b-blue">Today</span>'
+        : d.id === 5 ? '<span class="badge b-amber">Arms priority</span>'
+        : '<span class="badge b-grey">' + d.exercises.length + ' exercises</span>';
+      html += '<div class="card">' + cardHead(d.name, null, null, badge) +
+        '<div style="padding:2px var(--s4) 0"><div class="hint">' + d.note + '</div></div>' +
         '<ul class="list" style="margin-top:var(--s3)">';
       for (var j = 0; j < d.exercises.length; j++) {
         var ex = exById(d.exercises[j]);
@@ -607,11 +873,32 @@
           '<span class="li-main"><b>' + ex.name + '</b><small>' + (ex.feel || []).join(', ') + '</small></span>' +
           '<span class="li-right"><span class="li-date">' + ex.sets + ' × ' + ex.reps + '</span></span></a></li>';
       }
-      html += '</ul></div>';
+      html += '</ul><div style="padding:0 var(--s4) var(--s4)"><div class="hint">Warm-up ' + PLAN.warmup.minutes +
+        ' min first, then ' + c.runMin + ' min on the treadmill at the end.</div>' +
+        '<button class="btn ghost" data-do="' + d.id + '" style="width:100%;justify-content:center;margin-top:var(--s3)">' +
+        (cur === d.id ? 'This is today' : 'Do this today') + '</button></div></div>';
     }
-    html += '<p class="credit">Days are fixed. Saturday core and the easy run is the optional one.</p>';
+    html += '<div class="card">' + cardHead('Add-on exercises', null, null, '<span class="li-date">optional</span>') +
+      '<div style="padding:2px var(--s4) 0"><div class="hint">Add any of these to a main day when you have extra time. Arms first.</div></div>' +
+      '<ul class="list" style="margin-top:var(--s3)">';
+    var all = PLAN.addons.arms.concat(PLAN.addons.abs, PLAN.addons.extra);
+    for (var k = 0; k < all.length; k++) {
+      var ex2 = exById(all[k]);
+      html += '<li><a class="li" href="#/ex/' + ex2.id + '"><span class="chip">' + icon('dumbbell') + '</span>' +
+        '<span class="li-main"><b>' + ex2.name + '</b><small>' + (ex2.tag === 'arms' ? 'Arms · ' : ex2.tag === 'abs' ? 'Abs · ' : 'Extra · ') + (ex2.feel || []).join(', ') + '</small></span>' +
+        '<span class="li-right"><span class="li-date">' + ex2.sets + ' × ' + ex2.reps + '</span></span></a></li>';
+    }
+    html += '</ul></div>';
+    html += '<p class="credit">Exercises are grouped by what they train, not by weekday. Do legs on a Saturday if you want, the site only cares what you actually logged.</p>';
     app.innerHTML = html;
     document.getElementById('planToday').addEventListener('click', function () { location.hash = '#/'; });
+    var dos = app.querySelectorAll('[data-do]');
+    for (var q = 0; q < dos.length; q++) {
+      dos[q].addEventListener('click', function () {
+        pickSession(parseInt(this.getAttribute('data-do'), 10));
+        location.hash = '#/';
+      });
+    }
     side.innerHTML = sideStats('plan', day) + activityCard(4);
   }
 
@@ -626,9 +913,8 @@
     var isThisMonth = (y === now.getFullYear() && m === now.getMonth());
     var monthSessions = sessionsThisMonth(y, m);
 
-    var html = phead('Calendar', 'Sessions you have logged, and what is still ahead',
+    var html = phead('Calendar', 'What you actually did, day by day',
       '<span class="badge b-blue">' + monthSessions + ' ' + pl(monthSessions, 'session', 'sessions') + ' in ' + MONF[m] + '</span>');
-
     html += mobileStats('calendar', todayDay());
     html += '<div class="card">' +
       '<div class="calhead"><div class="m">' + MONF[m] + ' ' + y + '</div><div class="calnavs">' +
@@ -643,24 +929,26 @@
       var dt = new Date(y, m, dd);
       var k = keyOf(dt);
       var cls = 'calcell';
-      if (plannedOn(dt)) cls += ' planned';
       if (trainedOn(k)) cls += ' done';
       if (k === todayKey()) cls += ' today';
       html += '<div class="' + cls + '"><span class="d">' + dd + '</span></div>';
     }
-    html += '</div><div class="calleg"><span><i class="a"></i>Trained</span><span><i class="b"></i>Planned</span></div></div>';
+    html += '</div><div class="calleg"><span><i class="a"></i>Trained</span><span><i class="b"></i>Today</span></div></div>';
 
-    var keys = Object.keys(BYDATE).sort().reverse();
+    var keys = Object.keys(bydate()).sort().reverse();
+    var runOnly = [];
+    for (var rk in db.sessions) { if (runOn(rk) && !bydate()[rk]) runOnly.push(rk); }
+    keys = keys.concat(runOnly.sort().reverse()).sort().reverse();
     html += '<div class="card">' + cardHead('History', null, null, '<span class="li-date">' + keys.length + ' logged</span>');
     if (!keys.length) {
       html += '<div class="card-body"><p class="hint">Nothing logged yet. Open an exercise, put your weight in and tick each set.</p></div>';
     } else {
       for (var i = 0; i < keys.length; i++) {
-        var dk = keys[i], logs = BYDATE[dk];
-        var dObj = new Date(dk + 'T12:00:00');
-        var dayPlan = dayFor(dObj);
+        var dk = keys[i], logs = bydate()[dk] || [];
+        var dObj = dateOfKey(dk);
+        var run = runOn(dk);
         var setCount = setsDoneOn(dk);
-        html += '<div class="sess"><button class="s1"><b>' + (dayPlan ? dayPlan.name : 'Session') + '</b>' +
+        html += '<div class="sess"><button class="s1"><b>' + sessionNameOn(dk) + '</b>' +
           '<span class="d">' + WD[dObj.getDay()].slice(0, 3) + ' ' + dObj.getDate() + ' ' + MON[dObj.getMonth()] + ' · ' + setCount + ' sets · ' + fmtVol(volumeOn(dk)) + '</span></button>' +
           '<div class="body">';
         for (var t = 0; t < logs.length; t++) {
@@ -672,6 +960,7 @@
           }
           html += '<div><span>' + (ex ? ex.name : l.ex) + '</span><span>' + parts.join(' · ') + '</span></div>';
         }
+        if (run) html += '<div><span>Run</span><span>' + run.min + ' min</span></div>';
         html += '</div></div>';
       }
     }
@@ -697,7 +986,6 @@
     }
     var h = DIET.headline;
     var html = phead('Diet', 'Two meals a day, built around your chicken and rice prep');
-
     html += '<div class="stats" style="grid-template-columns:repeat(3,1fr)">' +
       statCard('Meals a day', h.meals, 'batch cooked', '', 'diet') +
       statCard('Protein', h.protein, 'a day', 'good', 'target') +
@@ -706,10 +994,10 @@
     html += '<div class="card" style="margin-top:var(--s4)">' + cardHead(DIET.chicken.title, null, null, '<span class="badge b-grey">Chicken</span>') +
       '<div style="padding:2px var(--s4) 0"><div class="hint">' + DIET.chicken.hint + '</div></div><div class="card-body">';
     for (var i = 0; i < DIET.chicken.meals.length; i++) {
-      var m = DIET.chicken.meals[i];
-      html += '<div class="meal"><div class="top"><b>' + m.name + '</b><span class="t">' + m.time + '</span></div><ul>';
-      for (var j = 0; j < m.items.length; j++) html += '<li>' + m.items[j] + '</li>';
-      html += '</ul>' + (m.macro ? '<div class="macro">' + m.macro + '</div>' : '') + '</div>';
+      var m2 = DIET.chicken.meals[i];
+      html += '<div class="meal"><div class="top"><b>' + m2.name + '</b><span class="t">' + m2.time + '</span></div><ul>';
+      for (var j = 0; j < m2.items.length; j++) html += '<li>' + m2.items[j] + '</li>';
+      html += '</ul>' + (m2.macro ? '<div class="macro">' + m2.macro + '</div>' : '') + '</div>';
     }
     html += '</div></div>';
 
@@ -741,8 +1029,8 @@
     html += '<div class="card">' + cardHead('Weekly shop') +
       '<div style="padding:2px var(--s4) 0"><div class="hint">' + DIET.shop.hint + '</div></div>' +
       '<div class="card-body"><table class="table"><tr><th>Item</th><th>Week</th><th>Tight</th></tr>';
-    for (var p = 0; p < DIET.shop.rows.length; p++) {
-      var row = DIET.shop.rows[p];
+    for (var p2 = 0; p2 < DIET.shop.rows.length; p2++) {
+      var row = DIET.shop.rows[p2];
       html += '<tr><td>' + row[0] + '</td><td>' + row[1] + '</td><td>' + row[2] + '</td></tr>';
     }
     html += '<tr class="tot"><td>Total</td><td>' + DIET.shop.total[0] + '</td><td>' + DIET.shop.total[1] + '</td></tr></table>' +
@@ -759,14 +1047,15 @@
     if (!ex) { location.hash = '#/'; return; }
     var day = dayById(ex.day);
     var total = setsOf(ex), done = doneSets(ex.id);
+    var tagBadge = ex.tag === 'arms' ? '<span class="badge b-amber">Arms priority</span>'
+      : ex.tag === 'abs' ? '<span class="badge b-grey">Abs</span>'
+      : ex.tag === 'extra' ? '<span class="badge b-grey">Add-on</span>' : '';
     var html = '<a class="link" href="#/" style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-3);font-weight:500;margin-bottom:var(--s3)">' +
       '<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><path d="M15 5l-7 7 7 7"/></svg>Today</a>' +
-      phead(ex.name, (day ? day.name + ' · ' + day.wd + ' · ' : '') + ex.sets + ' × ' + ex.reps + ' · rest ' + ex.rest,
-        '<span class="badge ' + (done >= total ? 'b-green' : done ? 'b-amber' : 'b-grey') + '">' + done + ' of ' + total + ' sets</span>');
+      phead(ex.name, (day ? day.name + ' · ' : '') + ex.sets + ' × ' + ex.reps + ' · rest ' + ex.rest,
+        tagBadge + '<span class="badge ' + (done >= total ? 'b-green' : done ? 'b-amber' : 'b-grey') + '">' + done + ' of ' + total + ' sets</span>');
 
     html += '<div class="exgrid">';
-
-    /* left column: the 3D stage and the log */
     html += '<div class="stack">';
     html += '<div class="card"><div class="stage"><canvas id="c"></canvas>' +
       '<div class="loading" id="stageMsg">Loading the 3D model</div>' +
@@ -778,10 +1067,12 @@
       '</div></div>';
 
     html += '<div class="card">' + cardHead('Log this session', null, null, '<span class="li-date" id="logVol"></span>') +
+      '<div style="padding:2px var(--s4) 0"><div class="hint" style="font-variant-numeric:tabular-nums">Target: ' +
+      (startWeight(ex) ? startWeight(ex) + ' kg' : 'bodyweight') + ' for ' + targetReps(ex) + ' reps a set, ' + total + ' sets. ' +
+      'The first set is an easy one.</div></div>' +
       '<div id="logBox"></div></div>';
     html += '</div>';
 
-    /* right column: the numbers and the coaching */
     html += '<div class="stack">';
     html += '<div class="kv">' +
       '<div class="k"><span>Sets</span><b>' + ex.sets + '</b></div>' +
@@ -789,15 +1080,13 @@
       '<div class="k"><span>Rest</span><b>' + ex.rest + '</b></div>' +
       '<div class="k"><span>Start</span><b style="font-size:13px">' + ex.start + '</b></div>' +
       '</div>';
-
+    html += progressCard(ex);
     html += '<div class="card">' + cardHead('Do this') +
       '<div class="card-body"><ul class="marks good">' +
       ex.good.map(function (g) { return '<li><span class="m">✓</span>' + g + '</li>'; }).join('') + '</ul></div></div>';
-
     html += '<div class="card">' + cardHead('Not this') +
       '<div class="card-body"><ul class="marks bad">' +
       ex.bad.map(function (b) { return '<li><span class="m">✕</span>' + b + '</li>'; }).join('') + '</ul></div></div>';
-
     html += '<div class="card">' + cardHead('On the machine') + '<div class="card-body">' +
       '<p class="bodytext">' + ex.machine + '</p>' +
       '<div class="divider"></div>' +
@@ -810,10 +1099,9 @@
     html += '<p class="credit">3D movement: <a href="https://github.com/cihataykas/talktofit-3d-exercises">TalktoFit 3D Exercises</a> (MIT), gym machines from gym3d (MIT). A general guide, not your machine: if the angle differs, trust the machine.</p>';
     app.innerHTML = html;
 
-    /* side rail */
     side.innerHTML = '<div class="card">' + cardHead('Where you should feel it') +
       '<div class="card-body" style="display:flex;flex-wrap:wrap;gap:6px">' +
-      (ex.feel || []).map(function (m) { return '<span class="badge b-blue">' + m + '</span>'; }).join('') +
+      (ex.feel || []).map(function (m3) { return '<span class="badge b-blue">' + m3 + '</span>'; }).join('') +
       '</div></div>' +
       '<div class="card">' + cardHead('Your gym\'s machine') + '<div class="photo" id="photoSlot"></div></div>' +
       lastTimeCard(ex);
@@ -833,6 +1121,27 @@
         if (player) player.speed = v;
       });
     }
+  }
+
+  function progressCard(ex) {
+    var rows = historyFor(ex.id, 8);
+    if (rows.length < 2) return '';
+    var max = 0;
+    for (var i = 0; i < rows.length; i++) if (rows[i].top > max) max = rows[i].top;
+    if (!max) return '';
+    var bars = '';
+    for (var j = 0; j < rows.length; j++) {
+      var r = rows[j];
+      var h = Math.max(6, Math.round((r.top / max) * 100));
+      var d = dateOfKey(r.date);
+      bars += '<div class="b"><i style="height:' + h + '%"></i><span>' + d.getDate() + '/' + (d.getMonth() + 1) + '</span></div>';
+    }
+    var first = rows[0].top, last = rows[rows.length - 1].top;
+    var delta = Math.round((last - first) * 10) / 10;
+    return '<div class="card">' + cardHead('Your top set over time', null, null,
+      '<span class="li-date">' + (delta >= 0 ? '+' : '') + delta + ' kg</span>') +
+      '<div class="spark">' + bars + '</div>' +
+      '<div style="padding:0 var(--s4) var(--s4)"><div class="hint">Heaviest set each session, last ' + rows.length + '. Now ' + last + ' kg, first was ' + first + ' kg.</div></div></div>';
   }
 
   function lastTimeCard(ex) {
@@ -957,6 +1266,8 @@
         log.sets.push({ w: w, r: r, done: false });
       }
       db.logs[logKey(ex.id)] = log;
+      var s0 = ensureSession(todayKey());
+      if (!s0.day) s0.day = todaySessionId();
       save();
     }
     for (var j = 0; j < log.sets.length; j++) {
@@ -1006,6 +1317,123 @@
     }
     var el = document.getElementById('logVol');
     if (el) el.textContent = n ? fmtVol(Math.round(v)) + ' moved' : '';
+  }
+
+  /* ---------- settings ---------- */
+  function chips(key, opts, cur) {
+    var html = '<div class="chips" data-chips="' + key + '">';
+    for (var i = 0; i < opts.length; i++) {
+      var v = opts[i][0], lab = opts[i][1];
+      html += '<button data-key="' + key + '" data-val="' + v + '"' + (String(cur) === String(v) ? ' aria-pressed="true"' : '') + '>' + lab + '</button>';
+    }
+    return html + '</div>';
+  }
+  function sw(key, on) {
+    return '<button class="sw" data-sw="' + key + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="Toggle"><i></i></button>';
+  }
+  function setRow(title, sub, right) {
+    return '<div class="setrow"><div class="tx"><b>' + title + '</b><small>' + sub + '</small></div>' + right + '</div>';
+  }
+  function renderSettings(day) {
+    var c = cfg();
+    var theme = document.documentElement.getAttribute('data-theme');
+    var html = phead('Settings', 'How the site behaves. Everything you log stays on this phone.');
+    html += mobileStats('settings', day);
+
+    html += '<div class="card">' + cardHead('Sessions') +
+      setRow('Sessions a week', 'The target the week counter aims at', chips('weekly', [[3, '3'], [4, '4'], [5, '5']], c.weekly)) +
+      setRow('Run after every session', 'Minutes on the treadmill at the end', chips('runMin', [[15, '15'], [20, '20']], c.runMin)) +
+      setRow('Warm-up at the start', 'Show the ' + PLAN.warmup.minutes + ' minute warm-up on Today', sw('warmup', c.warmup)) +
+      setRow('Arms nudge', 'Remind me to add arm moves to a main day', sw('armsNudge', c.armsNudge)) +
+      setRow('Rest timer', 'Between sets, when you tick one off', chips('rest', [[0, 'Auto'], [60, '60s'], [90, '90s'], [120, '2m']], c.rest)) +
+      '</div>';
+
+    html += '<div class="card">' + cardHead('Appearance') +
+      setRow('Theme', 'Dark, light, or follow the phone', chips('theme', [['light', 'Light'], ['dark', 'Dark']], theme)) +
+      '</div>';
+
+    html += '<div class="card">' + cardHead('Your data', null, null, '<span class="li-date">on this device</span>') +
+      setRow('Export', 'Download everything as a file you can keep', '<button class="btn ghost" id="expBtn">Export' + icon('download') + '</button>') +
+      setRow('Import', 'Load a file you exported before', '<button class="btn ghost" id="impBtn">Import' + icon('upload') + '</button>') +
+      setRow('Start again', 'Delete every logged set, photo and setting on this device', '<button class="btn ghost" id="resetBtn" style="color:var(--red)">Reset</button>') +
+      '<div style="padding:0 var(--s4) var(--s4)"><div class="hint" id="impNote"></div></div>' +
+      '<input id="impFile" type="file" accept="application/json,.json" style="display:none">' +
+      '</div>';
+
+    html += '<div class="card">' + cardHead('The plan') +
+      setRow('Structure', PLAN.days.length + ' sessions: four main days of four exercises, plus abs and arms', '<span class="badge b-grey">v' + (PLAN.version || 1) + '</span>') +
+      setRow('Every session', 'Warm-up first, exercises, then ' + PLAN.run.min + '–' + PLAN.run.max + ' min on the treadmill', '') +
+      setRow('Days', 'Any session on any day. Today follows what you last did', '') +
+      '</div>';
+
+    html += '<p class="credit">3D movement: <a href="https://github.com/cihataykas/talktofit-3d-exercises">TalktoFit 3D Exercises</a> (MIT). Diet and plan from your 28 December PDFs, updated ' + (PLAN.built || 'today') + '.</p>';
+    app.innerHTML = html;
+    side.innerHTML = sideStats('settings', day) + activityCard(4);
+
+    var btns = app.querySelectorAll('[data-key]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function () {
+        var k = this.getAttribute('data-key'), v = this.getAttribute('data-val');
+        if (k === 'theme') { setTheme(v); render(); return; }
+        setCfg(k, parseInt(v, 10));
+        render();
+      });
+    }
+    var sws = app.querySelectorAll('[data-sw]');
+    for (var j = 0; j < sws.length; j++) {
+      sws[j].addEventListener('click', function () {
+        var k = this.getAttribute('data-sw');
+        setCfg(k, !cfg()[k]);
+        render();
+      });
+    }
+    document.getElementById('expBtn').addEventListener('click', exportData);
+    document.getElementById('impBtn').addEventListener('click', function () { document.getElementById('impFile').click(); });
+    document.getElementById('impFile').addEventListener('change', importData);
+    document.getElementById('resetBtn').addEventListener('click', function () {
+      if (!window.confirm('Delete every logged set, photo and setting on this device? This cannot be undone.')) return;
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      db = readDb();
+      save();
+      render();
+    });
+  }
+  function exportData() {
+    var blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'training-' + todayKey() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); }, 0);
+    var n = document.getElementById('impNote');
+    if (n) n.textContent = 'Exported. The file is in your downloads.';
+  }
+  function importData() {
+    var input = document.getElementById('impFile');
+    var note = document.getElementById('impNote');
+    var f = input.files && input.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var d = JSON.parse(reader.result);
+        if (!d || typeof d !== 'object') throw new Error('bad');
+        var merge = function (a, b) { for (var k in b) if (Object.prototype.hasOwnProperty.call(b, k)) a[k] = b[k]; };
+        merge(db.logs, d.logs || {});
+        merge(db.photos, d.photos || {});
+        merge(db.sessions, d.sessions || {});
+        merge(db.pick, d.pick || {});
+        merge(db.settings, d.settings || {});
+        save();
+        render();
+        var n2 = document.getElementById('impNote');
+        if (n2) n2.textContent = 'Imported. Your logged sets are back.';
+      } catch (e) {
+        if (note) note.textContent = 'That file did not read as an export from this site.';
+      }
+    };
+    reader.readAsText(f);
   }
 
   /* ---------- boot ---------- */
