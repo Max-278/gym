@@ -1,19 +1,24 @@
-/* Gym - phone-first tracker for Varun's 4-day plan.
-   Data: data.js (his plan + the TalktoFit 3D clip for each exercise).
-   3D: vendor/player.js (TalktoFit 3D Exercises, MIT, by Cihat @cihataykas).
+/* Gym - phone-first tracker for Varun's plan.
+   Data: data.js (his plan, his diet, the TalktoFit 3D clip for each exercise).
+   3D: player.js (TalktoFit 3D Exercises, MIT, by Cihat @cihataykas).
    Everything he logs stays on the phone, in localStorage. */
 
 (function () {
   'use strict';
 
   var PLAN = window.PLAN;
+  var DIET = window.DIET || null;
   var CDN = 'https://cdn.jsdelivr.net/gh/cihataykas/talktofit-3d-exercises@81c9cb34836166ff67e7ca2572e487a788b3975a/data';
+  var ACCENT = 0xe8500f;          // the muscle highlight on the 3D body
   var KEY = 'gym.v1';
   var app = document.getElementById('app');
   var nav = document.getElementById('nav');
   var WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var WDS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var player = null;
+  var calMonth = null;            // first of the month shown on the calendar
 
   /* ---------- storage ---------- */
   function readDb() {
@@ -31,11 +36,9 @@
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* full or private mode */ }
   }
-  function todayKey() {
-    var d = new Date();
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function keyOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function todayKey() { return keyOf(new Date()); }
   function todayLabel() {
     var d = new Date();
     return WD[d.getDay()].slice(0, 3) + ' ' + d.getDate() + ' ' + MON[d.getMonth()];
@@ -48,16 +51,19 @@
     for (var i = 0; i < PLAN.days.length; i++) if (PLAN.days[i].id === id) return PLAN.days[i];
     return null;
   }
-  function todayDay() {
-    var wd = WD[new Date().getDay()];
+  function dayFor(d) {
+    var wd = WD[d.getDay()];
     for (var i = 0; i < PLAN.days.length; i++) if (PLAN.days[i].wd === wd) return PLAN.days[i];
     return null;
   }
+  function todayDay() { return dayFor(new Date()); }
   function nextDay() {
-    var now = new Date().getDay();
+    var now = new Date();
     for (var step = 1; step <= 7; step++) {
-      var wd = WD[(now + step) % 7];
-      for (var i = 0; i < PLAN.days.length; i++) if (PLAN.days[i].wd === wd) return { day: PLAN.days[i], inDays: step };
+      var d = new Date(now.getTime());
+      d.setDate(d.getDate() + step);
+      var day = dayFor(d);
+      if (day) return { day: day, at: d, inDays: step };
     }
     return null;
   }
@@ -99,6 +105,60 @@
   }
   function setsOf(ex) { return parseInt(ex.sets, 10) || 4; }
 
+  /* ---------- what has been trained ---------- */
+  function logsByDate() {
+    var out = {};
+    for (var k in db.logs) {
+      var l = db.logs[k];
+      if (!l || !l.date) continue;
+      var done = 0;
+      for (var i = 0; i < l.sets.length; i++) if (l.sets[i].done) done++;
+      if (!done) continue;
+      if (!out[l.date]) out[l.date] = [];
+      out[l.date].push(l);
+    }
+    return out;
+  }
+  var BYDATE = logsByDate();
+  function trainedOn(key) { return Boolean(BYDATE[key]); }
+  function plannedOn(d) { return Boolean(dayFor(d)); }
+
+  function sessionsThisMonth(y, m) {
+    var n = 0;
+    for (var k in BYDATE) {
+      var p = k.split('-');
+      if (parseInt(p[0], 10) === y && parseInt(p[1], 10) === m + 1) n++;
+    }
+    return n;
+  }
+  function sessionsThisWeek() {
+    var now = new Date();
+    var dow = (now.getDay() + 6) % 7;             // Monday = 0
+    var monday = new Date(now.getTime());
+    monday.setDate(monday.getDate() - dow);
+    var n = 0;
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(monday.getTime());
+      d.setDate(d.getDate() + i);
+      if (trainedOn(keyOf(d))) n++;
+    }
+    return n;
+  }
+  /* Consecutive planned sessions you actually did, walking back from today.
+     Rest days and a not-yet-done today are skipped, a missed planned day ends it. */
+  function streak() {
+    var d = new Date();
+    var n = 0;
+    for (var guard = 0; guard < 120; guard++) {
+      if (plannedOn(d)) {
+        if (trainedOn(keyOf(d))) n++;
+        else if (keyOf(d) !== todayKey()) break;
+      }
+      d.setDate(d.getDate() - 1);
+    }
+    return n;
+  }
+
   /* ---------- rest timer ---------- */
   var restEl = document.getElementById('rest');
   var restT = document.getElementById('restT');
@@ -130,7 +190,8 @@
     var h = location.hash.replace(/^#/, '');
     if (h.indexOf('/ex/') === 0) return { view: 'ex', id: h.slice(4) };
     if (h === '/plan') return { view: 'plan' };
-    if (h === '/log') return { view: 'log' };
+    if (h === '/calendar') return { view: 'calendar' };
+    if (h === '/diet') return { view: 'diet' };
     return { view: 'today' };
   }
   function teardown() {
@@ -142,24 +203,18 @@
     nav.hidden = false;
     var tabs = nav.querySelectorAll('a');
     for (var i = 0; i < tabs.length; i++) {
-      var t = tabs[i].getAttribute('data-tab');
-      if ((r.view === 'today' && t === 'today') || (r.view === 'plan' && t === 'plan') || (r.view === 'log' && t === 'log')) {
-        tabs[i].setAttribute('aria-current', 'page');
-      } else {
-        tabs[i].removeAttribute('aria-current');
-      }
+      if (tabs[i].getAttribute('data-tab') === r.view) tabs[i].setAttribute('aria-current', 'page');
+      else tabs[i].removeAttribute('aria-current');
     }
     window.scrollTo(0, 0);
     if (r.view === 'ex') return renderExercise(r.id);
     if (r.view === 'plan') return renderPlan();
-    if (r.view === 'log') return renderLog();
+    if (r.view === 'calendar') return renderCalendar();
+    if (r.view === 'diet') return renderDiet();
     return renderToday();
   }
 
   /* ---------- shared bits ---------- */
-  function topBar(right) {
-    return '<div class="top"><div class="wrap"><div class="brand">Gym<span>.</span></div><div class="topdate">' + (right || todayLabel()) + '</div></div></div>';
-  }
   function exRow(ex, index) {
     var done = doneSets(ex.id), total = setsOf(ex);
     var last = lastLog(ex.id);
@@ -169,23 +224,32 @@
       for (var i = 0; i < last.sets.length; i++) if (last.sets[i].done && parseFloat(last.sets[i].w) > top) top = parseFloat(last.sets[i].w);
       if (top) sub = total + ' × ' + ex.reps + ' · last ' + top + ' kg';
     }
-    return '<li><a href="#/ex/' + ex.id + '">' +
-      '<span class="n num">' + pad(index + 1) + '</span>' +
-      '<span class="b"><b>' + ex.name + '</b><small>' + sub + (done ? ' · ' + done + '/' + total + ' logged' : '') + '</small></span>' +
+    return '<li><a class="row" href="#/ex/' + ex.id + '">' +
+      '<span class="main"><b>' + ex.name + '</b><small>' + sub + (done ? ' · ' + done + ' of ' + total + ' logged' : '') + '</small></span>' +
       '<span class="tick' + (done >= total ? ' on' : '') + '">✓</span>' +
       '</a></li>';
   }
+  function stat(n, l) { return '<div><div class="n num">' + n + '</div><div class="l">' + l + '</div></div>'; }
+  function pl(n, one, many) { return n === 1 ? one : many; }
 
   /* ---------- today ---------- */
   function renderToday() {
     var day = todayDay();
-    var html = topBar();
+    var now = new Date();
+    var html = '';
     if (!day) {
       var nx = nextDay();
-      html += '<div class="wrap"><div class="dayhead"><div class="kicker">Rest day</div><h1>No session today</h1>' +
-        (nx ? '<div class="meta">Next: <b>' + nx.day.name + '</b> · ' + nx.day.wd + ' ' + nx.day.time + '</div>' : '') +
-        '</div><p class="note">Two rest days a week are part of the plan. Walk, eat, sleep. The 3D clips are on the Plan tab if you want a head start on the next one.</p>' +
-        '<p class="note"><a href="#/plan" style="color:var(--accent);font-weight:600">Open the plan →</a></p></div>';
+      var last = lastSessionText();
+      html += '<div class="wrap"><div class="head"><h1>Rest day</h1>' +
+        '<div class="sub">' + WD[now.getDay()] + ' ' + now.getDate() + ' ' + MON[now.getMonth()] + '</div></div>';
+      html += '<div class="stats">' + stat(streak(), pl(streak(), 'session', 'sessions') + ' in a row') + stat(sessionsThisWeek(), 'this week') + '</div>';
+      if (nx) {
+        html += '<div class="group"><h2>Next session</h2><div class="rows"><a class="row" href="#/plan">' +
+          '<span class="main"><b>' + nx.day.name + '</b><small>' + nx.day.wd + ' · ' + nx.day.time + ' · ' + nx.day.exercises.length + ' exercises</small></span>' +
+          '<span class="val">' + (nx.inDays === 1 ? 'tomorrow' : 'in ' + nx.inDays + ' days') + '</span></a></div></div>';
+      }
+      if (last) html += '<div class="group"><h2>Last session</h2><div class="rows"><div class="row"><span class="main"><b>' + last.name + '</b><small>' + last.detail + '</small></span><span class="val">' + last.when + '</span></div></div></div>';
+      html += '<p class="note">Two rest days a week are part of the plan. Walk, eat, sleep. The clips are on the Plan tab if you want a head start.</p></div>';
       app.innerHTML = html;
       return;
     }
@@ -197,69 +261,190 @@
     }
     var pct = totalSets ? Math.round((done / totalSets) * 100) : 0;
     html += '<div class="wrap">' +
-      '<div class="dayhead">' +
-      '<div class="kicker">Today · ' + day.wd + ' ' + day.time + '</div>' +
-      '<h1>' + day.name + '</h1>' +
-      '<div class="meta"><span><b>' + day.exercises.length + '</b> exercises</span><span><b>4</b> sets each</span><span>warm-up first</span></div>' +
-      '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
-      '<div class="barnote num">' + done + ' of ' + totalSets + ' sets logged</div>' +
-      '</div>' +
-      '<ol class="exlist">';
+      '<div class="head"><h1>' + day.name + '</h1>' +
+      '<div class="sub">' + WD[now.getDay()] + ' ' + now.getDate() + ' ' + MON[now.getMonth()] + ' · ' + day.time + ' · ' + day.exercises.length + ' exercises</div></div>' +
+      '<div class="stats">' + stat(done + '/' + totalSets, 'sets logged') + stat(streak(), pl(streak(), 'session', 'sessions') + ' in a row') + '</div>' +
+      '<div class="prog"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="prognote num">' + done + ' of ' + totalSets + ' sets</div>' +
+      '<div class="group"><div class="rows">';
     for (var j = 0; j < day.exercises.length; j++) html += exRow(exById(day.exercises[j]), j);
-    html += '</ol>' +
-      '<p class="note">10 min warm-up before the first lift. First set of every exercise is an easy one. Finish with 15 min on the treadmill, speed 4.0, incline 15.</p>' +
+    html += '</div></div>' +
+      '<p class="note">10 minutes of warm-up before the first lift, and the first set of every exercise is an easy one. Finish with 15 minutes on the treadmill, speed 4.0, incline 15.</p>' +
       '<p class="credit">3D form guides: <a href="https://github.com/cihataykas/talktofit-3d-exercises">TalktoFit 3D Exercises</a> (MIT). Machine models from gym3d (MIT).</p>' +
       '</div>';
     app.innerHTML = html;
   }
 
+  function lastSessionText() {
+    var keys = Object.keys(BYDATE).sort();
+    if (!keys.length) return null;
+    var k = keys[keys.length - 1];
+    var logs = BYDATE[k];
+    var day = dayFor(new Date(k + 'T12:00:00'));
+    var n = 0;
+    for (var i = 0; i < logs.length; i++) n += logs[i].sets.filter(function (s) { return s.done; }).length;
+    var d = new Date(k + 'T12:00:00');
+    var days = Math.round((new Date(todayKey() + 'T12:00:00') - d) / 86400000);
+    return {
+      name: day ? day.name : 'Session',
+      detail: logs.length + ' exercises · ' + n + ' sets',
+      when: days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'
+    };
+  }
+
   /* ---------- plan ---------- */
   function renderPlan() {
     var today = todayDay();
-    var html = topBar('Plan');
-    html += '<div class="wrap"><div class="dayhead"><div class="kicker">Week</div><h1>The plan</h1>' +
-      '<div class="meta"><span>4 sessions</span><span>+ optional core</span><span>21:00</span></div></div>';
+    var html = '<div class="wrap"><div class="head"><h1>Plan</h1>' +
+      '<div class="sub">Legs Mon · chest Tue · back Thu · shoulders and arms Fri · core and run Sat</div></div>';
     for (var i = 0; i < PLAN.days.length; i++) {
       var d = PLAN.days[i];
       var isToday = today && today.id === d.id;
-      html += '<div class="daycard"><h3>' + d.name + (isToday ? '<span class="today-flag">Today</span>' : '') + '</h3>' +
-        '<div class="sub">' + d.wd + ' · ' + d.time + ' · ' + d.exercises.length + ' exercises' + (d.id === 5 ? ' · optional' : '') + '</div><ul>';
+      html += '<div class="group"><h2>' + d.name + (isToday ? ' · today' : '') + '</h2>' +
+        '<div class="hint">' + d.wd + ' · ' + d.time + ' · ' + d.exercises.length + ' exercises' + (d.id === 5 ? ' · optional' : '') + '</div><div class="rows">';
       for (var j = 0; j < d.exercises.length; j++) {
         var ex = exById(d.exercises[j]);
-        html += '<li><a href="#/ex/' + ex.id + '" style="display:flex;justify-content:space-between;width:100%;gap:10px">' +
-          '<span>' + ex.name + '</span><span>' + ex.sets + ' × ' + ex.reps + '</span></a></li>';
+        html += '<a class="row" href="#/ex/' + ex.id + '"><span class="main"><b>' + ex.name + '</b></span>' +
+          '<span class="val mono">' + ex.sets + ' × ' + ex.reps + '</span></a>';
       }
-      html += '</ul></div>';
+      html += '</div></div>';
     }
-    html += '<p class="note">Days are fixed: legs Monday, chest Tuesday, back Thursday, shoulders and arms Friday. Saturday core and easy run is the optional one.</p></div>';
+    html += '<p class="note">Days are fixed. Saturday core and the easy run is the optional one.</p></div>';
     app.innerHTML = html;
   }
 
-  /* ---------- log ---------- */
-  function renderLog() {
-    var rows = [];
-    for (var k in db.logs) rows.push(db.logs[k]);
-    rows.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
-    var html = topBar('Log');
-    html += '<div class="wrap"><div class="dayhead"><div class="kicker">History</div><h1>What you lifted</h1>' +
-      '<div class="meta"><span><b>' + rows.length + '</b> sessions logged</span></div></div>';
-    if (!rows.length) {
-      html += '<p class="empty">Nothing logged yet. Open an exercise, put your weight in, and tap the tick after each set. It saves on the phone as you go.</p>';
-    } else {
-      for (var i = 0; i < rows.length; i++) {
-        var l = rows[i];
-        var ex = exById(l.ex);
-        var parts = [];
-        for (var j = 0; j < l.sets.length; j++) {
-          var s = l.sets[j];
-          if (!s.done) continue;
-          parts.push(s.w ? s.w + ' kg × ' + (s.r || '?') : (s.r || '?') + ' reps');
+  /* ---------- calendar ---------- */
+  function renderCalendar() {
+    var now = new Date();
+    if (!calMonth) calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    var y = calMonth.getFullYear(), m = calMonth.getMonth();
+    var first = new Date(y, m, 1);
+    var lead = (first.getDay() + 6) % 7;                 // Monday-first grid
+    var daysInMonth = new Date(y, m + 1, 0).getDate();
+    var isThisMonth = (y === now.getFullYear() && m === now.getMonth());
+
+    var html = '<div class="wrap"><div class="head"><h1>Calendar</h1>' +
+      '<div class="sub">Sessions you have logged, and what is still ahead.</div></div>' +
+      '<div class="stats">' + stat(sessionsThisMonth(y, m), pl(sessionsThisMonth(y, m), 'session', 'sessions') + ' in ' + MONF[m]) +
+      stat(sessionsThisWeek(), 'this week') + stat(streak(), 'in a row') + '</div>';
+
+    html += '<div class="calhead"><div class="m">' + MONF[m] + ' ' + y + '</div><div class="navs">' +
+      '<button id="calPrev" aria-label="Previous month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>' +
+      '<button id="calNext" aria-label="Next month"' + (isThisMonth ? ' disabled' : '') + '><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg></button>' +
+      '</div></div>';
+
+    html += '<div class="caldow">';
+    for (var w = 0; w < 7; w++) html += '<div>' + WDS[(w + 1) % 7] + '</div>';
+    html += '</div><div class="calgrid">';
+    for (var b = 0; b < lead; b++) html += '<div class="calcell blank"><span class="d">0</span></div>';
+    for (var day = 1; day <= daysInMonth; day++) {
+      var dt = new Date(y, m, day);
+      var k = keyOf(dt);
+      var cls = 'calcell';
+      if (plannedOn(dt)) cls += ' planned';
+      if (trainedOn(k)) cls += ' done';
+      if (k === todayKey()) cls += ' today';
+      html += '<div class="' + cls + '"><span class="d">' + day + '</span></div>';
+    }
+    html += '</div>' +
+      '<div class="calleg"><span><i class="a"></i>Trained</span><span><i class="b"></i>Planned</span></div>';
+
+    /* history */
+    var keys = Object.keys(BYDATE).sort().reverse();
+    html += '<div class="group"><h2>History</h2><div class="hint">' +
+      (keys.length ? 'Tap a session to see every set.' : 'Nothing logged yet. Open an exercise, put your weight in and tick each set.') +
+      '</div><div class="list">';
+    for (var i = 0; i < keys.length; i++) {
+      var dk = keys[i];
+      var logs = BYDATE[dk];
+      var dObj = new Date(dk + 'T12:00:00');
+      var dayPlan = dayFor(dObj);
+      var setCount = 0;
+      for (var s = 0; s < logs.length; s++) setCount += logs[s].sets.filter(function (x) { return x.done; }).length;
+      html += '<div class="sess"><button class="s1"><b>' + (dayPlan ? dayPlan.name : 'Session') + '</b>' +
+        '<span class="d">' + WD[dObj.getDay()].slice(0, 3) + ' ' + dObj.getDate() + ' ' + MON[dObj.getMonth()] + ' · ' + setCount + ' sets</span></button>' +
+        '<div class="body">';
+      for (var t = 0; t < logs.length; t++) {
+        var l = logs[t], ex = exById(l.ex), parts = [];
+        for (var u = 0; u < l.sets.length; u++) {
+          var st = l.sets[u];
+          if (!st.done) continue;
+          parts.push((st.w ? st.w + ' kg' : 'bodyweight') + ' × ' + (st.r || '?'));
         }
-        html += '<div class="sess"><div class="s1"><span>' + (ex ? ex.name : l.ex) + '</span><span style="color:var(--mut);font-weight:500">' + l.date + '</span></div>' +
-          '<div class="s2">' + (parts.length ? parts.join(' · ') : 'no sets marked') + '</div></div>';
+        html += '<div><span>' + (ex ? ex.name : l.ex) + '</span><span>' + parts.join(' · ') + '</span></div>';
       }
+      html += '</div></div>';
+    }
+    html += '</div></div></div>';
+    app.innerHTML = html;
+
+    document.getElementById('calPrev').addEventListener('click', function () {
+      calMonth = new Date(y, m - 1, 1); render();
+    });
+    var next = document.getElementById('calNext');
+    if (next && !isThisMonth) next.addEventListener('click', function () {
+      calMonth = new Date(y, m + 1, 1); render();
+    });
+    var sess = app.querySelectorAll('.sess .s1');
+    for (var q = 0; q < sess.length; q++) {
+      sess[q].addEventListener('click', function () {
+        this.parentNode.classList.toggle('open');
+      });
+    }
+  }
+
+  /* ---------- diet ---------- */
+  function renderDiet() {
+    if (!DIET) { app.innerHTML = '<div class="wrap"><div class="head"><h1>Diet</h1></div><p class="note">The diet data did not load.</p></div>'; return; }
+    var h = DIET.headline;
+    var html = '<div class="wrap"><div class="head"><h1>Diet</h1>' +
+      '<div class="sub">Two meals a day, built around your chicken and rice prep.</div></div>' +
+      '<div class="stats">' + stat(h.meals, 'meals a day') + stat(h.protein, 'protein') + stat(h.cost, 'a week') + '</div>';
+
+    /* chicken day */
+    html += '<div class="group"><h2>' + DIET.chicken.title + '</h2><div class="hint">' + DIET.chicken.hint + '</div>';
+    for (var i = 0; i < DIET.chicken.meals.length; i++) {
+      var m = DIET.chicken.meals[i];
+      html += '<div class="meal"><div class="top"><b>' + m.name + '</b><span class="t">' + m.time + '</span></div><ul>';
+      for (var j = 0; j < m.items.length; j++) html += '<li>' + m.items[j] + '</li>';
+      html += '</ul>' + (m.macro ? '<div class="macro">' + m.macro + '</div>' : '') + '</div>';
     }
     html += '</div>';
+
+    /* veg day */
+    html += '<div class="group"><h2>' + DIET.veg.title + '</h2><div class="hint">' + DIET.veg.hint + '</div>' +
+      '<table class="table"><tr><th>Food</th><th>Protein</th><th>kcal</th></tr>';
+    for (var v = 0; v < DIET.veg.rows.length; v++) {
+      var r = DIET.veg.rows[v];
+      html += '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>';
+    }
+    html += '<tr class="tot"><td>' + DIET.veg.total[0] + '</td><td>' + DIET.veg.total[1] + '</td><td>' + DIET.veg.total[2] + '</td></tr></table>' +
+      '<p class="note">' + DIET.veg.note + '</p></div>';
+
+    /* batch */
+    html += '<div class="group"><h2>' + DIET.batch.title + '</h2><div class="hint">' + DIET.batch.hint + '</div><ol class="steps">';
+    for (var b = 0; b < DIET.batch.steps.length; b++) html += '<li><span class="n">' + (b + 1) + '</span>' + DIET.batch.steps[b] + '</li>';
+    html += '</ol></div>';
+
+    /* supplements */
+    html += '<div class="group"><h2>Supplements</h2><div class="rows">';
+    for (var s = 0; s < DIET.supps.length; s++) {
+      var sp = DIET.supps[s];
+      html += '<div class="row"><span class="main"><b>' + sp.name + '</b><small>' + sp.note + '</small></span><span class="val">' + sp.dose + '</span></div>';
+    }
+    html += '</div></div>';
+
+    /* shop */
+    html += '<div class="group"><h2>Weekly shop</h2><div class="hint">' + DIET.shop.hint + '</div>' +
+      '<table class="table"><tr><th>Item</th><th>Week</th><th>Tight</th></tr>';
+    for (var p = 0; p < DIET.shop.rows.length; p++) {
+      var row = DIET.shop.rows[p];
+      html += '<tr><td>' + row[0] + '</td><td>' + row[1] + '</td><td>' + row[2] + '</td></tr>';
+    }
+    html += '<tr class="tot"><td>Total</td><td>' + DIET.shop.total[0] + '</td><td>' + DIET.shop.total[1] + '</td></tr></table>' +
+      '<p class="note">' + DIET.shop.note + '</p></div>';
+
+    html += '<p class="credit">From your diet plan of 28 December. Prices are what the shops charge for those packs, checked that week. Not medical advice: tell the GP about the creatine when you get your bloods redone.</p></div>';
     app.innerHTML = html;
   }
 
@@ -268,26 +453,37 @@
     var ex = exById(id);
     if (!ex) { location.hash = '#/'; return; }
     var day = dayById(ex.day);
-    var html = topBar('Day ' + ex.day + (day ? ' · ' + day.name : ''));
-    html += '<div class="wrap">' +
-      '<a class="back" href="#/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg>Back</a>' +
-      '<div class="stage"><canvas id="c"></canvas><div class="loading" id="stageMsg">Loading the 3D model…</div><div class="hint">Drag to spin · pinch to zoom</div></div>' +
-      '<div class="seg" id="formSeg"></div>' +
-      '<div class="toolrow"><span class="lbl">Speed</span><button data-speed="0.5">0.5×</button><button data-speed="1" aria-pressed="true">1×</button></div>' +
-      '<div class="toolrow" id="muscleBtns"><span class="lbl">Highlight a muscle</span></div>' +
+    var html = '<div class="subbar"><div class="in">' +
+      '<a class="bk" href="#/" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></a>' +
+      '<span class="ttl">' + ex.name + '</span></div></div>' +
+      '<div class="wrap">' +
+      '<div class="stage"><canvas id="c"></canvas><div class="loading" id="stageMsg">Loading the 3D model</div><div class="hint">Drag to spin · pinch to zoom</div></div>' +
+      '<div class="optlabel">Form</div>' +
+      '<div class="optrow" id="formSeg"></div>' +
+      '<div class="optlabel">Speed</div>' +
+      '<div class="optrow" id="speedRow"><button data-speed="0.5">0.5×</button><button data-speed="1" aria-pressed="true">1×</button></div>' +
+      '<div class="optlabel">Highlight a muscle</div>' +
+      '<div class="optrow" id="muscleBtns"></div>' +
       '<div class="exhead"><h1>' + ex.name + '</h1>' +
-      '<div class="chips"><span class="chip"><b>' + ex.sets + '</b> sets</span><span class="chip"><b>' + ex.reps + '</b> reps</span>' +
-      '<span class="chip">rest <b>' + ex.rest + '</b></span><span class="chip">start <b>' + ex.start + '</b></span></div></div>' +
-      '<section><h2>Where you should feel it</h2><div class="pills">' +
-      ex.feel.map(function (m) { return '<span class="pill">' + m + '</span>'; }).join('') + '</div></section>' +
-      '<section class="do"><h2>Do this</h2><ul class="points">' + ex.good.map(function (g) { return '<li>' + g + '</li>'; }).join('') + '</ul></section>' +
-      '<section class="dont"><h2>Not this</h2><ul class="points">' + ex.bad.map(function (b) { return '<li>' + b + '</li>'; }).join('') + '</ul></section>' +
-      '<section><h2>On the machine</h2><p class="prose">' + ex.machine + '</p></section>' +
-      '<section><h2>Loading it</h2><p class="prose">' + ex.load + '</p></section>' +
-      '<section><h2>How to progress</h2><p class="prose">' + ex.progress + '</p></section>' +
-      '<section class="photo" id="photoSlot"></section>' +
-      '<section><h2>Log this session</h2><div class="logbox" id="logBox"></div></section>' +
-      '<p class="credit">3D movement: <a href="https://github.com/cihataykas/talktofit-3d-exercises">TalktoFit 3D Exercises</a> (MIT), gym machines from gym3d (MIT). It is a general guide, not your machine: if the angle differs, trust the machine.</p>' +
+      '<div class="sub" style="font-size:13px;color:var(--ink-3);margin-top:4px">' + (day ? day.name + ' · ' + day.wd : '') + '</div></div>' +
+      '<div class="group"><div class="rows">' +
+      '<div class="row"><span class="main">Sets</span><span class="val mono">' + ex.sets + '</span></div>' +
+      '<div class="row"><span class="main">Reps</span><span class="val mono">' + ex.reps + '</span></div>' +
+      '<div class="row"><span class="main">Rest</span><span class="val mono">' + ex.rest + '</span></div>' +
+      '<div class="row"><span class="main">Start</span><span class="val mono">' + ex.start + '</span></div>' +
+      '</div></div>' +
+      '<div class="group"><h2>Where you should feel it</h2><div class="rows">' +
+      ex.feel.map(function (m) { return '<div class="row"><span class="main">' + m + '</span></div>'; }).join('') + '</div></div>' +
+      '<div class="group"><h2>Do this</h2><ul class="marks good">' +
+      ex.good.map(function (g) { return '<li><span class="m">✓</span>' + g + '</li>'; }).join('') + '</ul></div>' +
+      '<div class="group"><h2>Not this</h2><ul class="marks bad">' +
+      ex.bad.map(function (b) { return '<li><span class="m">✕</span>' + b + '</li>'; }).join('') + '</ul></div>' +
+      '<div class="group"><h2>On the machine</h2><p class="note" style="color:#26282b;font-size:15px">' + ex.machine + '</p></div>' +
+      '<div class="group"><h2>Loading it</h2><p class="note" style="color:#26282b;font-size:15px">' + ex.load + '</p></div>' +
+      '<div class="group"><h2>How to progress</h2><p class="note" style="color:#26282b;font-size:15px">' + ex.progress + '</p></div>' +
+      '<div class="group"><h2>Your gym\'s machine</h2><div class="surface photo" id="photoSlot"></div></div>' +
+      '<div class="group"><h2>Log this session</h2><div class="surface" id="logBox"></div></div>' +
+      '<p class="credit">3D movement: <a href="https://github.com/cihataykas/talktofit-3d-exercises">TalktoFit 3D Exercises</a> (MIT), gym machines from gym3d (MIT). A general guide, not your machine: if the angle differs, trust the machine.</p>' +
       '</div>';
     app.innerHTML = html;
 
@@ -297,7 +493,7 @@
     paintPhoto(ex);
     loadModel(ex);
 
-    var speedBtns = app.querySelectorAll('.toolrow [data-speed]');
+    var speedBtns = app.querySelectorAll('#speedRow button');
     for (var i = 0; i < speedBtns.length; i++) {
       speedBtns[i].addEventListener('click', function () {
         var v = parseFloat(this.getAttribute('data-speed'));
@@ -306,6 +502,13 @@
         if (player) player.speed = v;
       });
     }
+
+    var bar = app.querySelector('.subbar');
+    window.addEventListener('scroll', function onScroll() {
+      if (!bar || !bar.isConnected) { window.removeEventListener('scroll', onScroll); return; }
+      bar.style.borderBottomColor = window.scrollY > 8 ? 'var(--line)' : 'transparent';
+      bar.classList.toggle('stuck', window.scrollY > 56);
+    });
   }
 
   function paintFormSeg(ex) {
@@ -333,7 +536,7 @@
 
   function paintMuscles(ex) {
     var host = document.getElementById('muscleBtns');
-    var html = '<span class="lbl">Highlight a muscle</span><button data-mus="0" aria-pressed="true">All</button>';
+    var html = '<button data-mus="0" aria-pressed="true">All</button>';
     for (var i = 0; i < ex.muscles.length; i++) html += '<button data-mus="' + (i + 1) + '">' + ex.muscles[i] + '</button>';
     host.innerHTML = html;
     var btns = host.querySelectorAll('button');
@@ -351,13 +554,18 @@
     var msg = document.getElementById('stageMsg');
     if (!window.ExercisePlayer) { msg.textContent = 'The 3D player did not load. Check your connection and reload.'; return; }
     try {
-      player = new ExercisePlayer(canvas, { data: CDN, accent: 0x3f5d43, background: null });
+      player = new ExercisePlayer(canvas, { data: CDN, accent: ACCENT, background: null });
     } catch (e) {
       msg.textContent = 'This browser cannot show the 3D model. The written form points below still apply.';
       return;
     }
     player.load(ex.clip, 'male', ex.shares).then(function (ok) {
-      if (ok) { msg.style.display = 'none'; }
+      if (ok) {
+        msg.style.display = 'none';
+        /* The machines are wider than the body the clip frames for, so pull the
+           camera back a little or the sled and the plate trees get cut off. */
+        try { player.camera.fov = 7.2; player.camera.updateProjectionMatrix(); } catch (e) {}
+      }
       else { msg.textContent = 'Could not load the 3D clip.'; }
     }).catch(function () {
       msg.innerHTML = 'Could not load the 3D clip. <a style="color:var(--accent)" href="https://cihataykas.github.io/talktofit-3d-exercises/">Open it on the TalktoFit site</a>.';
@@ -368,7 +576,7 @@
     var slot = document.getElementById('photoSlot');
     var src = db.photos[ex.id];
     slot.innerHTML = (src ? '<img alt="" src="' + src + '">' : '<div class="ph">No photo</div>') +
-      '<div class="txt">Add a photo of your gym\'s machine, so the page matches what you actually stand in front of.' +
+      '<div class="txt">A photo of your gym\'s machine, so the page matches what you stand in front of.' +
       '<br><label for="photoIn">' + (src ? 'Replace photo' : 'Take or choose photo') + '</label>' +
       '<input id="photoIn" type="file" accept="image/*"></div>';
     var input = document.getElementById('photoIn');
@@ -404,7 +612,7 @@
     var total = setsOf(ex);
     var log = getLog(ex.id);
     var last = lastLog(ex.id);
-    var html = '<div class="loghead"><span>Set</span><span style="text-align:center">kg</span><span style="text-align:center">reps</span><span></span></div>';
+    var html = '<div class="loghead"><span>Set</span><span>kg</span><span>reps</span><span></span></div>';
     if (!log) {
       log = { date: todayKey(), ex: ex.id, sets: [] };
       for (var i = 0; i < total; i++) {
