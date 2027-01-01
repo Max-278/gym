@@ -723,16 +723,24 @@
     }
     return html + '</div>';
   }
-  function warmRow() {
+  function warmInner(withTick) {
     var s = sessionRec(todayKey());
     var on = Boolean(s && s.warmup);
-    var w = PLAN.warmup;
-    return '<div class="step' + (on ? ' on' : '') + '">' +
-      '<span class="ic">' + icon('flame') + '</span>' +
-      '<div class="tx"><b>' + w.title + ' · ' + w.minutes + ' min</b>' +
-      '<small>' + w.items[0] + '</small></div>' +
-      '<button class="tick" id="warmTick" aria-label="Mark warm-up done">' + icon('check') + '</button></div>';
+    var w = PLAN.warmup || { minutes: 5, title: 'Warm-up', items: [] };
+    var items = w.items || [];
+    var html = '<div class="warm' + (on ? ' on' : '') + '">' +
+      '<div class="warm-head">' +
+      '<span class="warm-ic">' + icon('flame') + '</span>' +
+      '<div class="warm-tx"><b>' + w.title + ' · ' + w.minutes + ' min, before any weights</b>' +
+      '<small>' + (w.lead || 'First thing when you walk in.') + '</small></div>' +
+      (withTick ? '<button class="tick" id="warmTick" aria-label="Mark warm-up done">' + icon('check') + '</button>' : '') +
+      '</div><ol class="warm-list">';
+    for (var i = 0; i < items.length; i++) {
+      html += '<li><span class="warm-n">' + (i + 1) + '</span><span>' + items[i] + '</span></li>';
+    }
+    return html + '</ol></div>';
   }
+  function warmRow() { return warmInner(true); }
   function runRow() {
     var s = sessionRec(todayKey());
     var run = (s && s.run) || null;
@@ -859,6 +867,8 @@
     var cur = todaySessionId();
     var html = phead('Plan', 'Four main days of four exercises each, plus an abs and arms day. Any session, any day.',
       '<button class="btn ghost" id="planToday">Today</button>');
+    html += '<div class="card">' + cardHead('Warm-up, every session', null, null,
+      '<span class="li-date">' + PLAN.warmup.minutes + ' min</span>') + warmInner(false) + '</div>';
     for (var i = 0; i < PLAN.days.length; i++) {
       var d = PLAN.days[i];
       var badge = cur === d.id ? '<span class="badge b-blue">Today</span>'
