@@ -253,7 +253,7 @@
         for (var j = 0; j < l.sets.length; j++) {
           var s = l.sets[j];
           if (!s.done) continue;
-          parts.push((s.w ? s.w + ' kg' : 'bw') + ' × ' + (s.r || '?'));
+          parts.push(s.w ? s.w + ' kg × ' + (s.r || '?') : (s.r || '?') + ' reps');
         }
         html += '<div class="sess"><div class="s1"><span>' + (ex ? ex.name : l.ex) + '</span><span style="color:var(--mut);font-weight:500">' + l.date + '</span></div>' +
           '<div class="s2">' + (parts.length ? parts.join(' · ') : 'no sets marked') + '</div></div>';
@@ -411,7 +411,10 @@
         var w = '', r = targetReps(ex);
         if (last && last.sets[i] && last.sets[i].w) w = last.sets[i].w;
         else if (last && last.sets[0] && last.sets[0].w) w = last.sets[0].w;
-        else w = i === 0 ? '' : startWeight(ex);
+        else if (i === 0) {
+          var half = parseFloat(startWeight(ex));
+          w = isNaN(half) ? '' : String(Math.max(2.5, Math.round(half / 2 / 2.5) * 2.5));
+        } else w = startWeight(ex);
         log.sets.push({ w: w, r: r, done: false });
       }
       db.logs[logKey(ex.id)] = log;
