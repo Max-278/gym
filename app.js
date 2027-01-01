@@ -401,6 +401,25 @@
 
   /* ---------- routing ---------- */
   window.addEventListener('hashchange', render);
+
+  /* Warm-up demos load only when he taps one: a thumbnail first, then the player. */
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('.warm-watch') : null;
+    if (!b) return;
+    var id = b.getAttribute('data-vid');
+    if (!id) return;
+    var box = document.createElement('div');
+    box.className = 'warm-vid';
+    var f = document.createElement('iframe');
+    f.src = 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&rel=0&modestbranding=1&playsinline=1';
+    f.title = b.getAttribute('data-title') || 'Warm-up demo';
+    f.loading = 'lazy';
+    f.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
+    f.setAttribute('allowfullscreen', '');
+    f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    box.appendChild(f);
+    b.parentNode.replaceChild(box, b);
+  });
   function route() {
     var h = location.hash.replace(/^#/, '');
     if (h.indexOf('/ex/') === 0) return { view: 'ex', id: h.slice(4) };
@@ -736,7 +755,17 @@
       (withTick ? '<button class="tick" id="warmTick" aria-label="Mark warm-up done">' + icon('check') + '</button>' : '') +
       '</div><ol class="warm-list">';
     for (var i = 0; i < items.length; i++) {
-      html += '<li><span class="warm-n">' + (i + 1) + '</span><span>' + items[i] + '</span></li>';
+      var it = items[i];
+      var text = typeof it === 'string' ? it : it.text;
+      var v = (it && typeof it === 'object' && it.video) ? it.video : null;
+      html += '<li><span class="warm-n">' + (i + 1) + '</span><div class="warm-body">' +
+        '<span class="warm-text">' + text + '</span>';
+      if (v && v.id) {
+        html += '<button class="warm-watch" data-vid="' + v.id + '" data-title="' + (v.title || 'Warm-up demo') + '">' +
+          '<img class="warm-thumb" src="https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg" alt="" loading="lazy" width="64" height="36">' +
+          '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (v.channel || '') + '</small></span></button>';
+      }
+      html += '</div></li>';
     }
     return html + '</ol></div>';
   }

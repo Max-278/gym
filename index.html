@@ -441,6 +441,15 @@
   .warm-list li{display:flex;gap:var(--s2);align-items:flex-start;font-size:12.5px;color:var(--ink-2);line-height:1.45}
   .warm-n{flex:none;width:17px;height:17px;border-radius:50%;background:var(--surface);border:1px solid var(--line);color:var(--ink-3);font-size:10.5px;font-weight:600;display:grid;place-items:center;margin-top:1px}
   .warm.on .warm-n{background:var(--green-bg);border-color:transparent;color:var(--green)}
+  .warm-body{flex:1;min-width:0}
+  .warm-text{display:block}
+  .warm-watch{display:flex;align-items:center;gap:var(--s2);margin-top:6px;padding:4px 10px 4px 4px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;font:inherit;text-align:left;color:var(--ink)}
+  .warm-watch:hover{background:var(--surface-2)}
+  .warm-thumb{width:64px;height:36px;border-radius:6px;object-fit:cover;flex:none;background:var(--line-soft)}
+  .warm-watch-tx b{display:block;font-size:11.5px;font-weight:600;letter-spacing:-0.01em}
+  .warm-watch-tx small{display:block;font-size:10.5px;color:var(--ink-3)}
+  .warm-vid{position:relative;width:100%;aspect-ratio:16/9;margin-top:8px;border-radius:10px;overflow:hidden;background:#000}
+  .warm-vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
   .step input.min{
     width:58px;font-family:inherit;font-size:13px;font-weight:600;text-align:center;padding:7px 4px;
     border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);
