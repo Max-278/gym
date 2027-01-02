@@ -847,8 +847,9 @@
     } else if (day) {
       var p = sessionProgress(day);
       label = 'Session progress';
-      big = p.done + '<small>/' + p.total + ' sets</small>';
-      sub = day.name + ' · ' + p.exDone + ' of ' + p.exCount + ' exercises done · ' + c.runMin + ' min run to finish';
+      big = Math.min(p.done, p.total) + '<small>/' + p.total + ' sets</small>';
+      sub = day.name + ' · ' + Math.min(p.exDone, p.exCount) + ' of ' + p.exCount + ' exercises done · ' +
+        (p.complete ? 'done, ' + c.runMin + ' min run to finish' : c.runMin + ' min run to finish');
     } else {
       label = 'Rest day';
       big = '—';
