@@ -608,20 +608,14 @@
       else badge = '<span class="badge b-grey">' + total + ' sets</span>';
     }
     var easyTag = ex.easy ? '<span class="badge b-easy">EASY</span>' : '';
-    var threeD = ex.clip ? '<span class="badge b-blue">3D</span>' : '';
-    var demo = '';
-    if (ex.video && ex.video.id) {
-      demo = '<div class="exdemo"><a class="warm-watch" href="https://www.youtube.com/watch?v=' + ex.video.id + '" target="_blank" rel="noopener noreferrer">' +
-        '<img class="warm-thumb" src="https://i.ytimg.com/vi/' + ex.video.id + '/mqdefault.jpg" alt="" loading="lazy" width="64" height="36">' +
-        '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (ex.video.channel || '') + '</small></span></a></div>';
-    }
+    var threeD = ex.clip ? '<span class="badge b-blue">3D demo</span>' : '';
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
       '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
       '<span class="li-right">' + easyTag + threeD + badge +
       '<button class="tick' + (done >= total ? ' on' : '') + '" data-done="' + ex.id + '" aria-label="Mark ' + ex.name + ' done">' + icon('check') + '</button>' +
       (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
-      '</span></div>' + demo + '</li>';
+      '</span></div></li>';
   }
   function activityCard(limit) {
     var keys = Object.keys(bydate()).sort().reverse().slice(0, limit || 4);
