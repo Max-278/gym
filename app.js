@@ -150,9 +150,44 @@
     var s = sessionRec(todayKey());
     return (s && s.extras) ? s.extras : [];
   }
+  function dayOptions(day) {
+    if (!day) return [];
+    return (day.options && day.options.length) ? day.options : day.exercises;
+  }
+  function chosenIds(day) {
+    if (!day) return [];
+    var opts = dayOptions(day);
+    var s = sessionRec(todayKey());
+    var ch = (s && s.chosen && s.chosen.length) ? s.chosen : null;
+    if (!ch) return day.exercises.slice(0, 4);
+    var picked = opts.filter(function (id) { return ch.indexOf(id) >= 0; });
+    return picked.length ? picked : day.exercises.slice(0, 4);
+  }
+  var pickNote = '';
+  function toggleChoose(id) {
+    var day = todayDay();
+    if (!day) return;
+    var cur = chosenIds(day).slice();
+    var i = cur.indexOf(id);
+    if (i >= 0) {
+      if (cur.length <= 1) { pickNote = 'Keep at least one exercise.'; render(); return; }
+      cur.splice(i, 1);
+      pickNote = '';
+    } else {
+      if (cur.length >= 5) { pickNote = 'Five is the most for one session. Untick one first.'; render(); return; }
+      cur.push(id);
+      pickNote = '';
+    }
+    var s = ensureSession(todayKey());
+    if (!s.day) s.day = todaySessionId();
+    var opts = dayOptions(day);
+    s.chosen = opts.filter(function (x) { return cur.indexOf(x) >= 0; });
+    save();
+    render();
+  }
   function sessionExIds(day) {
     if (!day) return [];
-    return day.exercises.concat(extrasToday());
+    return chosenIds(day).concat(extrasToday());
   }
   function pickSession(id) {
     db.pick[todayKey()] = id;
@@ -742,6 +777,28 @@
     }
     return html + '</div>';
   }
+  function pickerBlock(day) {
+    var opts = dayOptions(day);
+    var chosen = chosenIds(day);
+    var html = '<div class="picker">' +
+      '<div class="pick-head"><b>Pick your four or five today</b>' +
+      '<small>' + chosen.length + ' chosen · tap to change</small></div>' +
+      '<div class="pick-list">';
+    for (var i = 0; i < opts.length; i++) {
+      var ex = exById(opts[i]);
+      if (!ex) continue;
+      var n = chosen.indexOf(opts[i]);
+      var on = n >= 0;
+      html += '<button class="pick' + (on ? ' on' : '') + '" data-pick="' + ex.id + '">' +
+        '<span class="pick-n">' + (on ? (n + 1) : '+') + '</span>' +
+        '<span class="pick-tx"><b>' + ex.name + '</b><small>' + ex.sets + ' × ' + ex.reps + ' · start ' + ex.start + '</small></span>' +
+        '</button>';
+    }
+    html += '</div>';
+    if (pickNote) html += '<div class="pick-note">' + pickNote + '</div>';
+    return html + '</div>';
+  }
+
   function warmInner(withTick) {
     var s = sessionRec(todayKey());
     var on = Boolean(s && s.warmup);
@@ -812,6 +869,7 @@
         '<div class="prog"><div class="bar2"><i style="width:' + p.pct + '%"></i></div>' +
         '<div class="lab"><span>' + p.exDone + ' of ' + p.exCount + ' exercises done</span><span>' + p.left + ' sets left</span></div></div>';
       if (c.warmup) html += warmRow();
+      html += pickerBlock(day);
       html += '<ul class="list" style="margin-top:var(--s3)">';
       for (var i = 0; i < ids.length; i++) {
         var ex = exById(ids[i]);
@@ -882,6 +940,10 @@
     if (wt) wt.addEventListener('click', tickWarmup);
     var rt = document.getElementById('runTick');
     if (rt) rt.addEventListener('click', tickRun);
+    var picks = document.querySelectorAll('[data-pick]');
+    for (var pi = 0; pi < picks.length; pi++) {
+      picks[pi].addEventListener('click', function () { toggleChoose(this.getAttribute('data-pick')); });
+    }
     var rm = document.getElementById('runMin');
     if (rm) {
       rm.addEventListener('input', function () { setRunMin(this.value); });
@@ -906,13 +968,16 @@
       html += '<div class="card">' + cardHead(d.name, null, null, badge) +
         '<div style="padding:2px var(--s4) 0"><div class="hint">' + d.note + '</div></div>' +
         '<ul class="list" style="margin-top:var(--s3)">';
-      for (var j = 0; j < d.exercises.length; j++) {
-        var ex = exById(d.exercises[j]);
+      var dayOpts = dayOptions(d);
+      for (var j = 0; j < dayOpts.length; j++) {
+        var ex = exById(dayOpts[j]);
+        if (!ex) continue;
         html += '<li><a class="li" href="#/ex/' + ex.id + '"><span class="chip">' + icon('dumbbell') + '</span>' +
           '<span class="li-main"><b>' + ex.name + '</b><small>' + (ex.feel || []).join(', ') + '</small></span>' +
           '<span class="li-right"><span class="li-date">' + ex.sets + ' × ' + ex.reps + '</span></span></a></li>';
       }
-      html += '</ul><div style="padding:0 var(--s4) var(--s4)"><div class="hint">Warm-up ' + PLAN.warmup.minutes +
+      html += '</ul><div style="padding:0 var(--s4) var(--s4)"><div class="hint">' + dayOpts.length +
+        ' options here: pick four or five in Today. Warm-up ' + PLAN.warmup.minutes +
         ' min first, then ' + c.runMin + ' min on the treadmill at the end.</div>' +
         '<button class="btn ghost" data-do="' + d.id + '" style="width:100%;justify-content:center;margin-top:var(--s3)">' +
         (cur === d.id ? 'This is today' : 'Do this today') + '</button></div></div>';
@@ -1234,6 +1299,10 @@
   function loadModel(ex) {
     var canvas = document.getElementById('c');
     var msg = document.getElementById('stageMsg');
+    if (!ex.clip) {
+      msg.textContent = 'No 3D guide for this one yet. The written form points beside it are what to follow.';
+      return;
+    }
     if (!window.ExercisePlayer) { msg.textContent = 'The 3D player did not load. Check your connection and reload.'; return; }
     try {
       player = new ExercisePlayer(canvas, { data: CDN, accent: ACCENT, background: null });
