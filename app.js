@@ -395,21 +395,35 @@
   }
 
   /* ---------- progress maths ---------- */
-  function sessionProgress(day) {
+  /* Five exercises is the session. The rest of the list is there to swap in,
+     so the target counts the first five (or fewer, if he removes some). */
+  var TARGET_EX = 5;
+  function sessionTarget(day) {
     var ids = sessionExIds(day);
-    var total = 0, done = 0, exDone = 0;
+    var targetEx = Math.min(TARGET_EX, ids.length);
+    var sets = 0;
+    for (var i = 0; i < targetEx; i++) {
+      var ex = exById(ids[i]);
+      if (ex) sets += setsOf(ex);
+    }
+    return { ids: ids, targetEx: targetEx, targetSets: sets };
+  }
+  function sessionProgress(day) {
+    var t = sessionTarget(day);
+    var ids = t.ids, done = 0, exDone = 0;
     for (var i = 0; i < ids.length; i++) {
       var ex = exById(ids[i]);
       if (!ex) continue;
-      var t = setsOf(ex), d = doneSets(ex.id);
-      total += t;
+      var tt = setsOf(ex), d = doneSets(ex.id);
       done += d;
-      if (d >= t) exDone++;
+      if (d >= tt) exDone++;
     }
+    var total = t.targetSets;
     return {
       total: total, done: done, left: Math.max(0, total - done),
-      exDone: exDone, exCount: ids.length,
-      pct: total ? Math.round((done / total) * 100) : 0
+      exDone: exDone, exCount: t.targetEx, listed: ids.length,
+      complete: total > 0 && (exDone >= t.targetEx || done >= total),
+      pct: total ? Math.min(100, Math.round((done / total) * 100)) : 0
     };
   }
   function volumeOn(key) {
@@ -655,7 +669,7 @@
       var run = runOn(todayKey());
       var last = lastSessionText();
       s += statCard('This week', sessionsThisWeek() + '<small>/' + c.weekly + '</small>', 'sessions logged', sessionsThisWeek() >= c.weekly ? 'good' : '', 'layers');
-      s += statCard('Session sets', p.done + '<small>/' + p.total + '</small>', p.total ? p.left + ' left to log' : 'rest day', '', 'check');
+      s += statCard('Session sets', Math.min(p.done, p.total) + '<small>/' + p.total + '</small>', p.complete ? 'session complete' : (p.total ? p.left + ' left to log' : 'rest day'), '', 'check');
       s += statCard('Run', run ? run.min + ' <small>min</small>' : '—', run ? 'done today' : c.runMin + ' min after the session', run ? 'good' : '', 'run');
       s += statCard('Last session', last ? last.when : 'none', last ? last.name : 'nothing logged yet', '', 'clock');
     } else if (view === 'settings') {
@@ -977,14 +991,17 @@
 
     html += '<div class="card" style="margin-top:var(--s4)">' +
       cardHead('Which session today?', null, null, '<span class="li-date">tap to change</span>') +
-      '<div style="padding:2px var(--s4) 0"><div class="hint">The cycle runs legs, chest, back, shoulders and arms, abs. Every session lists all eight options: do four or five of them and tick what you did. A session stays open until you stop it, so it never flips at midnight.</div></div>' +
+      '<div style="padding:2px var(--s4) 0"><div class="hint">The cycle runs legs, chest, back, shoulders and arms, abs. Every session lists eight options: five is the session, the other three are there to swap in. Tick what you actually did. A session stays open until you stop it, so it never flips at midnight.</div></div>' +
       pickRow(day) + '</div>';
 
     if (day) {
       html += '<div class="card">' +
-        cardHead('Today\'s session', null, null, '<span class="li-date">' + p.done + ' of ' + p.total + ' sets</span>') +
+        cardHead('Today\'s session', null, null, p.complete
+          ? '<span class="badge b-green">Session complete</span>'
+          : '<span class="li-date">' + Math.min(p.done, p.total) + ' of ' + p.total + ' sets</span>') +
         '<div class="prog"><div class="bar2"><i style="width:' + p.pct + '%"></i></div>' +
-        '<div class="lab"><span>' + p.exDone + ' of ' + p.exCount + ' exercises done</span><span>' + p.left + ' sets left</span></div></div>';
+        '<div class="lab"><span>' + Math.min(p.exDone, p.exCount) + ' of ' + p.exCount + ' exercises done</span><span>' +
+        (p.complete ? 'run to finish' : p.left + ' sets left') + '</span></div></div>';
       if (c.warmup) html += warmRow();
       html += '<ul class="list" style="margin-top:var(--s3)">';
       for (var i = 0; i < ids.length; i++) {
