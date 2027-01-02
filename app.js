@@ -47,6 +47,8 @@
     return {
       weekly: s.weekly || 4,
       runMin: s.runMin || (PLAN.run ? PLAN.run.min : 15),
+      runSpeed: s.runSpeed || (PLAN.run ? PLAN.run.speed : 4),
+      runIncline: s.runIncline || (PLAN.run ? PLAN.run.incline : 15),
       warmup: s.warmup !== false,
       armsNudge: s.armsNudge !== false,
       rest: typeof s.rest === 'number' ? s.rest : 0
@@ -351,6 +353,17 @@
     var s = ensureSession(activeKey());
     if (!s.run) s.run = { done: false };
     s.run.min = Math.max(0, parseInt(v, 10) || 0);
+    save();
+  }
+  function setRunVal(key, v) {
+    var n = parseFloat(v);
+    if (isNaN(n) || n < 0) return;
+    db.settings[key] = n;
+    startActive(todaySessionId());
+    var s = ensureSession(activeKey());
+    if (!s.run) s.run = { done: false };
+    if (key === 'runSpeed') s.run.speed = n;
+    if (key === 'runIncline') s.run.incline = n;
     save();
   }
 
@@ -959,11 +972,17 @@
     var min = run && run.min ? run.min : c.runMin;
     var done = Boolean(run && run.done);
     var r = PLAN.run || { min: 15, max: 20, speed: 4, incline: 15 };
+    var spd = run && run.speed ? run.speed : c.runSpeed;
+    var inc = run && run.incline ? run.incline : c.runIncline;
     return '<div class="step' + (done ? ' on' : '') + '">' +
       '<span class="ic">' + icon('run') + '</span>' +
-      '<div class="tx"><b>' + r.title + ' · ' + r.min + '–' + r.max + ' min</b>' +
-      '<small>Speed ' + r.speed + ', incline ' + r.incline + '. Walk 2 minutes at the end.</small></div>' +
-      '<input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + min + '" id="runMin" aria-label="Minutes run">' +
+      '<div class="tx"><b>' + r.title + '</b>' +
+      '<small>Speed ' + spd + ', incline ' + inc + '. Walk 2 minutes at the end.</small>' +
+      '<span class="runset">' +
+      '<label>min <input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + min + '" id="runMin" aria-label="Minutes run"></label>' +
+      '<label>speed <input class="min" type="number" inputmode="decimal" min="0" step="0.5" value="' + spd + '" id="runSpeed" aria-label="Treadmill speed"></label>' +
+      '<label>incline <input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + inc + '" id="runIncline" aria-label="Treadmill incline"></label>' +
+      '</span></div>' +
       '<button class="tick" id="runTick" aria-label="Mark run done">' + icon('check') + '</button></div>';
   }
 
@@ -1114,6 +1133,16 @@
     if (rm) {
       rm.addEventListener('input', function () { setRunMin(this.value); });
       rm.addEventListener('blur', function () { render(); });
+    }
+    var rs = document.getElementById('runSpeed');
+    if (rs) {
+      rs.addEventListener('input', function () { setRunVal('runSpeed', this.value); });
+      rs.addEventListener('blur', function () { render(); });
+    }
+    var ri = document.getElementById('runIncline');
+    if (ri) {
+      ri.addEventListener('input', function () { setRunVal('runIncline', this.value); });
+      ri.addEventListener('blur', function () { render(); });
     }
     side.innerHTML = sideStats('today', day) + activityCard(5);
   }
@@ -1619,7 +1648,9 @@
 
     html += '<div class="card">' + cardHead('Sessions') +
       setRow('Sessions a week', 'The target the week counter aims at', chips('weekly', [[3, '3'], [4, '4'], [5, '5']], c.weekly)) +
-      setRow('Run after every session', 'Minutes on the treadmill at the end', chips('runMin', [[15, '15'], [20, '20']], c.runMin)) +
+      setRow('Run after every session', 'Minutes on the treadmill at the end', chips('runMin', [[10, '10'], [15, '15'], [20, '20'], [25, '25']], c.runMin)) +
+      setRow('Treadmill speed', 'The pace the run card starts at', chips('runSpeed', [[3, '3'], [3.5, '3.5'], [4, '4'], [4.5, '4.5'], [5, '5']], c.runSpeed)) +
+      setRow('Treadmill incline', 'The gradient the run card starts at', chips('runIncline', [[5, '5'], [10, '10'], [12, '12'], [15, '15'], [18, '18']], c.runIncline)) +
       setRow('Warm-up at the start', 'Show the ' + PLAN.warmup.minutes + ' minute warm-up on Today', sw('warmup', c.warmup)) +
       setRow('Arms nudge', 'Remind me to add arm moves to a main day', sw('armsNudge', c.armsNudge)) +
       setRow('Rest timer', 'Between sets, when you tick one off', chips('rest', [[0, 'Auto'], [60, '60s'], [90, '90s'], [120, '2m']], c.rest)) +
