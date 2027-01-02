@@ -448,6 +448,9 @@
     var k = lastTrainedKey();
     if (!k) return null;
     var diff = dayDiff(todayKey(), k);
+    // A record written just after midnight can sit on a key one day ahead of the
+    // 4am-adjusted today key. Never show a negative relative day for that.
+    if (diff < 0) diff = 0;
     return {
       name: sessionNameOn(k),
       detail: setsDoneOn(k) + ' sets · ' + fmtVol(volumeOn(k)) + (runOn(k) ? ' · ' + runOn(k).min + ' min run' : ''),
@@ -603,13 +606,19 @@
       else badge = '<span class="badge b-grey">' + total + ' sets</span>';
     }
     var threeD = ex.clip ? '<span class="badge b-blue">3D</span>' : '';
+    var demo = '';
+    if (ex.video && ex.video.id) {
+      demo = '<div class="exdemo"><button class="warm-watch" data-vid="' + ex.video.id + '" data-title="' + (ex.name + ' demo') + '">' +
+        '<img class="warm-thumb" src="https://i.ytimg.com/vi/' + ex.video.id + '/mqdefault.jpg" alt="" loading="lazy" width="64" height="36">' +
+        '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (ex.video.channel || '') + '</small></span></button></div>';
+    }
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
       '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
       '<span class="li-right">' + threeD + badge +
       '<button class="tick' + (done >= total ? ' on' : '') + '" data-done="' + ex.id + '" aria-label="Mark ' + ex.name + ' done">' + icon('check') + '</button>' +
       (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
-      '</span></div></li>';
+      '</span></div>' + demo + '</li>';
   }
   function activityCard(limit) {
     var keys = Object.keys(bydate()).sort().reverse().slice(0, limit || 4);
@@ -1488,7 +1497,7 @@
     var last = lastLog(ex.id);
     var html = '<div class="loghead"><span>Set</span><span>kg</span><span>reps</span><span></span></div>';
     if (!log) {
-      log = { date: todayKey(), ex: ex.id, sets: [] };
+      log = { date: activeKey(), ex: ex.id, sets: [] };
       for (var i = 0; i < total; i++) {
         var w = '', r = targetReps(ex);
         if (last && last.sets[i] && last.sets[i].w) w = last.sets[i].w;
