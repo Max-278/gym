@@ -1794,54 +1794,53 @@
     reader.readAsText(f);
   }
 
-  /* ---------- history imported from before the site ---------- */
-  /* Added once, only where nothing exists yet, so it merges with whatever is on the
-     phone and never touches an open session. */
-  var SEED_HISTORY = {
-    version: 1,
-    sessions: [
-      { key: '2026-12-26', day: 1, note: 'legs' },
-      { key: '2026-12-27', day: 5, note: 'abs and arms' },
-      {
-        key: '2026-12-28', day: 2, note: 'chest',
-        run: { min: 15, done: true, speed: 4, incline: 15 },
-        logs: {
-          pecdeck: [{ w: '39', r: '12' }, { w: '39', r: '12' }, { w: '32', r: '12' }],
-          inclinedb: [{ w: '21.3', r: '8' }, { w: '21.3', r: '8' }, { w: '21.3', r: '5' }],
-          dbbench: [{ w: '20', r: '5' }, { w: '10', r: '8' }, { w: '10', r: '8' }],
-          chestpress: [{ w: '18', r: '6' }]
-        }
-      }
-    ]
-  };
-  function applySeedHistory() {
-    if ((db.seedVersion || 0) >= SEED_HISTORY.version) return;
-    for (var i = 0; i < SEED_HISTORY.sessions.length; i++) {
-      var sd = SEED_HISTORY.sessions[i];
-      if (!db.sessions[sd.key]) {
-        db.sessions[sd.key] = { day: sd.day, done: true, imported: true };
-      }
-      if (sd.run && !db.sessions[sd.key].run) db.sessions[sd.key].run = sd.run;
+  /* ---------- history import ----------
+     His old sessions never live in this file: the public bundle carries only this
+     reader. Open the site with #import=<encoded json> once and the sessions are
+     written into this device's storage, then the hash is stripped. */
+  function b64decodeJson(str) {
+    var b = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (b.length % 4) b += '=';
+    return JSON.parse(decodeURIComponent(escape(atob(b))));
+  }
+  function importFromHash() {
+    var h = location.hash.replace(/^#/, '');
+    if (h.indexOf('import=') !== 0) return false;
+    var payload;
+    try {
+      payload = b64decodeJson(h.slice(7));
+    } catch (e) {
+      try { payload = JSON.parse(decodeURIComponent(h.slice(7))); } catch (e2) { payload = null; }
+    }
+    if (!payload || !payload.sessions) return false;
+    var added = 0;
+    for (var i = 0; i < payload.sessions.length; i++) {
+      var sd = payload.sessions[i];
+      if (!sd || !sd.key) continue;
+      var rec = db.sessions[sd.key];
+      if (!rec) { rec = db.sessions[sd.key] = { day: sd.day, done: true, imported: true }; added++; }
+      if (sd.run && !rec.run) rec.run = sd.run;
       if (sd.logs) {
         for (var exId in sd.logs) {
           var lk = sd.key + '|' + exId;
           if (db.logs[lk]) continue;
-          var sets = sd.logs[exId].map(function (x) {
-            return { w: x.w, r: x.r, done: true };
-          });
-          db.logs[lk] = { date: sd.key, ex: exId, sets: sets, imported: true };
+          db.logs[lk] = { date: sd.key, ex: exId, imported: true, sets: sd.logs[exId].map(function (x) {
+            return { w: String(x.w), r: String(x.r), done: true };
+          }) };
         }
       }
     }
-    db.seedVersion = SEED_HISTORY.version;
     save();
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+    if (added) setTimeout(function () { alert(added + ' past ' + (added === 1 ? 'session' : 'sessions') + ' added to your history.'); }, 300);
+    return true;
   }
 
   /* ---------- boot ---------- */
   initTheme();
   // Coming back to the site mid-session must land on the session, not on the last
   // tab he happened to be looking at. iOS restores the old #/plan URL, so fix it here.
-  applySeedHistory();
+  importFromHash();
   (function () {
     if (!activeRec()) return;
     var h = location.hash.replace(/^#/, '');
