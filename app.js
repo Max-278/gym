@@ -20,7 +20,7 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var ROT = (PLAN && PLAN.rotation) || [1, 2, 3, 4, 5];
-  var player = null, calMonth = null, heroView = 'session', addPanel = false;
+  var player = null, calMonth = null, heroView = 'session', addPanel = false, clock = null;
 
   /* ---------- storage ---------- */
   function readDb() {
@@ -102,11 +102,35 @@
   function finishSession() {
     var a = activeRec();
     if (!a) return;
+    if (a.rec.startedAt && !a.rec.endedAt) a.rec.endedAt = Date.now();
+    if (a.rec.startedAt && a.rec.endedAt) a.rec.minutes = Math.max(1, Math.round((a.rec.endedAt - a.rec.startedAt) / 60000));
     a.rec.done = true;
     a.rec.finished = Date.now();
     db.active = null;
     save();
     render();
+  }
+  function startClock(rec) {
+    if (!rec.startedAt) rec.startedAt = Date.now();
+    if (rec.endedAt) rec.endedAt = 0;
+    save();
+  }
+  function elapsedText(rec) {
+    if (!rec || !rec.startedAt) return '';
+    var end = rec.endedAt || Date.now();
+    var mins = Math.floor((end - rec.startedAt) / 60000);
+    var hrs = Math.floor(mins / 60);
+    return (hrs ? hrs + 'h ' : '') + (mins % 60) + ' min';
+  }
+  function tickClock() {
+    var el = document.getElementById('sessClock');
+    if (!el) return;
+    var a = activeRec();
+    if (!a || !a.rec.startedAt) { el.textContent = ''; return; }
+    var end = a.rec.endedAt || Date.now();
+    var secs = Math.floor((end - a.rec.startedAt) / 1000);
+    var h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), sec = secs % 60;
+    el.textContent = (h ? h + ':' + pad(m) : m) + ':' + pad(sec);
   }
 
   /* ---------- plan lookups ---------- */
@@ -525,6 +549,7 @@
   }
   function teardown() {
     if (player) { try { player.dispose(); } catch (e) {} player = null; }
+    if (clock) { clearInterval(clock); clock = null; }
   }
 
   /* ---------- shared markup ---------- */
@@ -915,11 +940,11 @@
     var sessNo = day ? (ROT.indexOf(day.id) + 1) : 0;
     var sub = day
       ? 'Session ' + sessNo + ' of ' + ROT.length + ' · ' + ids.length + ' exercises · warm-up first, ' + c.runMin + ' min run last' +
-        (running ? ' · in progress' : ' · next in the cycle')
+        (running ? ' · <span id="sessClock">' + elapsedText(running.rec) + '</span> on the clock' : ' · next in the cycle')
       : dateLine + ' · no session running. Pick one below if you feel good.';
     var acts = '<button class="btn ghost" id="headSwap">Swap' + icon('swap') + '</button>';
-    if (day) acts += '<button class="btn" id="headStart">' + (p.done ? 'Continue' : 'Start') + icon('plus') + '</button>';
-    if (running) acts += '<button class="btn ghost" id="headFinish">Finish</button>';
+    if (day) acts += '<button class="btn" id="headStart">' + (running && running.rec.startedAt ? 'Running' : (p.done ? 'Continue' : 'Start')) + icon('plus') + '</button>';
+    if (running) acts += '<button class="btn ghost" id="headFinish">Stop</button>';
     var html = phead(title, sub, acts);
     html += mobileStats('today', day);
     html += heroBlock(day);
@@ -979,9 +1004,17 @@
       });
     }
     var hs = document.getElementById('headStart');
-    if (hs) hs.addEventListener('click', function () { if (day) { startActive(day.id); openNextExercise(day); } });
+    if (hs) hs.addEventListener('click', function () {
+      if (!day) return;
+      var a = startActive(day.id);
+      startClock(a.rec);
+      render();
+      openNextExercise(day);
+    });
     var fin = document.getElementById('headFinish');
     if (fin) fin.addEventListener('click', finishSession);
+    tickClock();
+    if (running && running.rec.startedAt && !clock) clock = setInterval(tickClock, 1000);
     var sw = document.getElementById('headSwap');
     if (sw) sw.addEventListener('click', function () {
       var card = app.querySelector('.pickrow');
@@ -1120,8 +1153,10 @@
         var dObj = dateOfKey(dk);
         var run = runOn(dk);
         var setCount = setsDoneOn(dk);
+        var srec = db.sessions[dk];
+        var lenTxt = (srec && srec.minutes) ? ' · ' + (srec.minutes >= 60 ? Math.floor(srec.minutes / 60) + 'h ' + (srec.minutes % 60) + 'm' : srec.minutes + ' min') : '';
         html += '<div class="sess"><button class="s1"><b>' + sessionNameOn(dk) + '</b>' +
-          '<span class="d">' + WD[dObj.getDay()].slice(0, 3) + ' ' + dObj.getDate() + ' ' + MON[dObj.getMonth()] + ' · ' + setCount + ' sets · ' + fmtVol(volumeOn(dk)) + '</span></button>' +
+          '<span class="d">' + WD[dObj.getDay()].slice(0, 3) + ' ' + dObj.getDate() + ' ' + MON[dObj.getMonth()] + ' · ' + setCount + ' sets · ' + fmtVol(volumeOn(dk)) + lenTxt + '</span></button>' +
           '<div class="body">';
         for (var t = 0; t < logs.length; t++) {
           var l = logs[t], ex = exById(l.ex), parts = [];
