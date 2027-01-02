@@ -31,6 +31,8 @@
     if (!d.photos) d.photos = {};
     if (!d.sessions) d.sessions = {};
     if (!d.pick) d.pick = {};
+    if (!('active' in d)) d.active = null;
+    if (!d.ui || typeof d.ui !== 'object') d.ui = {};
     if (!d.settings || typeof d.settings !== 'object') d.settings = {};
     return d;
   }
@@ -55,9 +57,57 @@
   /* ---------- dates ---------- */
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function keyOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function todayKey() { return keyOf(new Date()); }
+  /* The day rolls over at 4am, so a session that starts at 11pm and finishes
+     after midnight still belongs to the evening it started. */
+  function todayKey() { return keyOf(new Date(Date.now() - 4 * 3600 * 1000)); }
   function dateOfKey(k) { return new Date(k + 'T12:00:00'); }
   function dayDiff(a, b) { return Math.round((dateOfKey(a) - dateOfKey(b)) / 86400000); }
+
+  /* A started session stays active until it is finished, whatever the clock does. */
+  function activeRec() {
+    var a = db.active;
+    if (!a || !a.key || !a.day) return null;
+    var rec = db.sessions[a.key];
+    if (!rec || rec.done) return null;
+    return { key: a.key, day: a.day, rec: rec };
+  }
+  function activeKey() { var a = activeRec(); return a ? a.key : todayKey(); }
+  function lastDoneDayId() {
+    var keys = Object.keys(db.sessions).sort();
+    for (var i = keys.length - 1; i >= 0; i--) {
+      var s = db.sessions[keys[i]];
+      if (s && s.done && s.day) return s.day;
+    }
+    var k = lastTrainedKey();
+    return k ? loggedDayOn(k) : null;
+  }
+  function cycleDayId() {
+    var last = lastDoneDayId();
+    if (!last) return ROT[0];
+    var i = ROT.indexOf(last);
+    if (i < 0) return ROT[0];
+    return ROT[(i + 1) % ROT.length];
+  }
+  function startActive(dayId) {
+    var a = activeRec();
+    if (a) return a;
+    var key = todayKey();
+    var rec = ensureSession(key);
+    rec.day = dayId || cycleDayId();
+    rec.started = Date.now();
+    db.active = { key: key, day: rec.day };
+    save();
+    return { key: key, day: rec.day, rec: rec };
+  }
+  function finishSession() {
+    var a = activeRec();
+    if (!a) return;
+    a.rec.done = true;
+    a.rec.finished = Date.now();
+    db.active = null;
+    save();
+    render();
+  }
 
   /* ---------- plan lookups ---------- */
   function exById(id) {
@@ -141,13 +191,16 @@
     return ROT[(i + 1) % ROT.length];
   }
   function todaySessionId() {
+    var a = activeRec();
+    if (a) return a.day;
     var p = db.pick[todayKey()];
+    if (p === 0) return 0;                       // he chose rest for this evening
     if (typeof p === 'number' && isFinite(p) && dayById(p)) return p;
-    return nextSessionId();
+    return cycleDayId();
   }
   function todayDay() { var id = todaySessionId(); return id ? dayById(id) : null; }
   function extrasToday() {
-    var s = sessionRec(todayKey());
+    var s = sessionRec(activeKey());
     return (s && s.extras) ? s.extras : [];
   }
   function dayOptions(day) {
@@ -157,7 +210,7 @@
   function chosenIds(day) {
     if (!day) return [];
     var opts = dayOptions(day);
-    var s = sessionRec(todayKey());
+    var s = sessionRec(activeKey());
     var ch = (s && s.chosen && s.chosen.length) ? s.chosen : null;
     if (!ch) return day.exercises.slice(0, 4);
     var picked = opts.filter(function (id) { return ch.indexOf(id) >= 0; });
@@ -178,7 +231,7 @@
       cur.push(id);
       pickNote = '';
     }
-    var s = ensureSession(todayKey());
+    var s = ensureSession(activeKey());
     if (!s.day) s.day = todaySessionId();
     var opts = dayOptions(day);
     s.chosen = opts.filter(function (x) { return cur.indexOf(x) >= 0; });
@@ -192,17 +245,19 @@
   function pickSession(id) {
     pickNote = '';
     db.pick[todayKey()] = id;
-    if (id) {
-      var s = ensureSession(todayKey());
-      // a session you already logged today keeps its label; an untouched day follows the pick
-      if (!s.day || !setsDoneOn(todayKey())) s.day = id;
+    var a = activeRec();
+    if (a && id) {
+      a.rec.day = id;
+      db.active.day = id;
+    } else if (id) {
+      startActive(id);
     }
     save();
     addPanel = false;
     render();
   }
   function toggleExtra(id) {
-    var s = ensureSession(todayKey());
+    var s = ensureSession(activeKey());
     if (!s.day) s.day = todaySessionId();
     if (!s.extras) s.extras = [];
     var i = s.extras.indexOf(id);
@@ -211,14 +266,16 @@
     render();
   }
   function tickWarmup() {
-    var s = ensureSession(todayKey());
+    startActive(todaySessionId());
+    var s = ensureSession(activeKey());
     if (!s.day) s.day = todaySessionId();
     s.warmup = !s.warmup;
     save();
     render();
   }
   function tickRun() {
-    var s = ensureSession(todayKey());
+    startActive(todaySessionId());
+    var s = ensureSession(activeKey());
     if (!s.day) s.day = todaySessionId();
     if (!s.run) s.run = { min: cfg().runMin };
     s.run.done = !s.run.done;
@@ -226,14 +283,15 @@
     render();
   }
   function setRunMin(v) {
-    var s = ensureSession(todayKey());
+    startActive(todaySessionId());
+    var s = ensureSession(activeKey());
     if (!s.run) s.run = { done: false };
     s.run.min = Math.max(0, parseInt(v, 10) || 0);
     save();
   }
 
   /* ---------- logging ---------- */
-  function logKey(exId) { return todayKey() + '|' + exId; }
+  function logKey(exId) { return activeKey() + '|' + exId; }
   function getLog(exId) { return db.logs[logKey(exId)] || null; }
   function logFor(exId, key) { return db.logs[key + '|' + exId] || null; }
   function doneSets(exId) {
@@ -624,6 +682,9 @@
   function render() {
     teardown();
     var r = route();
+    db.ui.view = r.view;
+    if (r.view === 'ex') db.ui.ex = r.id;
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
     var day = todayDay();
     paintNav(r.view, day);
     window.scrollTo(0, 0);
@@ -801,7 +862,7 @@
   }
 
   function warmInner(withTick) {
-    var s = sessionRec(todayKey());
+    var s = sessionRec(activeKey());
     var on = Boolean(s && s.warmup);
     var w = PLAN.warmup || { minutes: 5, title: 'Warm-up', items: [] };
     var items = w.items || [];
@@ -829,7 +890,7 @@
   }
   function warmRow() { return warmInner(true); }
   function runRow() {
-    var s = sessionRec(todayKey());
+    var s = sessionRec(activeKey());
     var run = (s && s.run) || null;
     var c = cfg();
     var min = run && run.min ? run.min : c.runMin;
@@ -849,19 +910,23 @@
     var dateLine = WD[now.getDay()] + ' ' + now.getDate() + ' ' + MON[now.getMonth()];
     var ids = sessionExIds(day);
     var p = sessionProgress(day);
+    var running = activeRec();
     var title = day ? day.name : 'Rest day';
+    var sessNo = day ? (ROT.indexOf(day.id) + 1) : 0;
     var sub = day
-      ? dateLine + ' · ' + ids.length + ' exercises · warm-up first, ' + c.runMin + ' min run last'
-      : dateLine + ' · rest is part of the plan. Pick a session below if you feel good.';
+      ? 'Session ' + sessNo + ' of ' + ROT.length + ' · ' + ids.length + ' exercises · warm-up first, ' + c.runMin + ' min run last' +
+        (running ? ' · in progress' : ' · next in the cycle')
+      : dateLine + ' · no session running. Pick one below if you feel good.';
     var acts = '<button class="btn ghost" id="headSwap">Swap' + icon('swap') + '</button>';
     if (day) acts += '<button class="btn" id="headStart">' + (p.done ? 'Continue' : 'Start') + icon('plus') + '</button>';
+    if (running) acts += '<button class="btn ghost" id="headFinish">Finish</button>';
     var html = phead(title, sub, acts);
     html += mobileStats('today', day);
     html += heroBlock(day);
 
     html += '<div class="card" style="margin-top:var(--s4)">' +
       cardHead('Which session today?', null, null, '<span class="li-date">tap to change</span>') +
-      '<div style="padding:2px var(--s4) 0"><div class="hint">Any session on any day. Until you pick, Today shows the next one in the rotation.</div></div>' +
+      '<div style="padding:2px var(--s4) 0"><div class="hint">The cycle runs legs, chest, back, shoulders and arms, abs. A session stays open until you finish it, so it never flips at midnight.</div></div>' +
       pickRow(day) + '</div>';
 
     if (day) {
@@ -914,7 +979,9 @@
       });
     }
     var hs = document.getElementById('headStart');
-    if (hs) hs.addEventListener('click', function () { if (day) openNextExercise(day); });
+    if (hs) hs.addEventListener('click', function () { if (day) { startActive(day.id); openNextExercise(day); } });
+    var fin = document.getElementById('headFinish');
+    if (fin) fin.addEventListener('click', finishSession);
     var sw = document.getElementById('headSwap');
     if (sw) sw.addEventListener('click', function () {
       var card = app.querySelector('.pickrow');
@@ -1374,8 +1441,9 @@
         } else w = startWeight(ex);
         log.sets.push({ w: w, r: r, done: false });
       }
+      startActive(todaySessionId());
       db.logs[logKey(ex.id)] = log;
-      var s0 = ensureSession(todayKey());
+      var s0 = ensureSession(activeKey());
       if (!s0.day) s0.day = todaySessionId();
       save();
     }
@@ -1547,5 +1615,14 @@
 
   /* ---------- boot ---------- */
   initTheme();
+  // Coming back to the site mid-session must land on the session, not on the last
+  // tab he happened to be looking at. iOS restores the old #/plan URL, so fix it here.
+  (function () {
+    if (!activeRec()) return;
+    var h = location.hash.replace(/^#/, '');
+    if (h !== '' && h.indexOf('/ex/') !== 0) {
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+    }
+  })();
   render();
 })();
