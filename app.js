@@ -1030,7 +1030,6 @@
       var a = startActive(day.id);
       startClock(a.rec);
       render();
-      openNextExercise(day);
     });
     var fin = document.getElementById('headFinish');
     if (fin) fin.addEventListener('click', finishSession);
@@ -1680,5 +1679,14 @@
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
     }
   })();
+  // Elapsed time is always recomputed from the stored start timestamp, so time spent
+  // with Safari in the background (timers throttled) is not lost when he comes back.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState !== 'visible' || !activeRec()) return;
+    tickClock();
+    if (!clock) clock = setInterval(tickClock, 1000);
+  });
+  window.addEventListener('pageshow', function () { if (activeRec()) tickClock(); });
+
   render();
 })();
