@@ -441,6 +441,9 @@
   .warm-list li{display:flex;gap:var(--s2);align-items:flex-start;font-size:12.5px;color:var(--ink-2);line-height:1.45}
   .warm-n{flex:none;width:17px;height:17px;border-radius:50%;background:var(--surface);border:1px solid var(--line);color:var(--ink-3);font-size:10.5px;font-weight:600;display:grid;place-items:center;margin-top:1px}
   .warm.on .warm-n{background:var(--green-bg);border-color:transparent;color:var(--green)}
+  .li-right .tick{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--ink-3);cursor:pointer;display:grid;place-items:center;padding:0;margin-left:6px}
+  .li-right .tick svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+  .li-right .tick.on{background:var(--green);border-color:var(--green);color:#fff}
   /* ---------- choose today's exercises ---------- */
   .picker{border-top:1px solid var(--line-soft);padding:var(--s3) var(--s4)}
   .pick-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2)}
@@ -645,8 +648,8 @@
     <button id="restSkip">Skip</button>
   </div>
 </div>
-<script src="data.js?v=13"></script>
-<script src="player.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="data.js?v=14"></script>
+<script src="player.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

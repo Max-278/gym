@@ -264,7 +264,27 @@
   }
   function sessionExIds(day) {
     if (!day) return [];
-    return chosenIds(day).concat(extrasToday());
+    return dayOptions(day).concat(extrasToday());
+  }
+  function exFullyDone(ex) {
+    return doneSets(ex.id) >= setsOf(ex);
+  }
+  function markDone(exId) {
+    var ex = exById(exId);
+    if (!ex) return;
+    startActive(todaySessionId());
+    var log = getLog(exId);
+    if (!log) {
+      log = { date: activeKey(), ex: exId, sets: [] };
+      var reps = String(ex.reps).split('-');
+      var r = reps[reps.length - 1];
+      for (var i = 0; i < setsOf(ex); i++) log.sets.push({ w: startWeight(ex), r: r, done: true });
+      db.logs[logKey(exId)] = log;
+    } else {
+      for (var j = 0; j < log.sets.length; j++) log.sets[j].done = true;
+    }
+    save();
+    render();
   }
   function pickSession(id) {
     pickNote = '';
@@ -582,10 +602,12 @@
       else if (done) badge = '<span class="badge b-amber">' + done + ' of ' + total + '</span>';
       else badge = '<span class="badge b-grey">' + total + ' sets</span>';
     }
+    var threeD = ex.clip ? '<span class="badge b-blue">3D</span>' : '';
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
       '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
-      '<span class="li-right">' + badge +
+      '<span class="li-right">' + threeD + badge +
+      '<button class="tick' + (done >= total ? ' on' : '') + '" data-done="' + ex.id + '" aria-label="Mark ' + ex.name + ' done">' + icon('check') + '</button>' +
       (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
       '</span></div></li>';
   }
@@ -951,7 +973,7 @@
 
     html += '<div class="card" style="margin-top:var(--s4)">' +
       cardHead('Which session today?', null, null, '<span class="li-date">tap to change</span>') +
-      '<div style="padding:2px var(--s4) 0"><div class="hint">The cycle runs legs, chest, back, shoulders and arms, abs. A session stays open until you finish it, so it never flips at midnight.</div></div>' +
+      '<div style="padding:2px var(--s4) 0"><div class="hint">The cycle runs legs, chest, back, shoulders and arms, abs. Every session lists all eight options: do four or five of them and tick what you did. A session stays open until you stop it, so it never flips at midnight.</div></div>' +
       pickRow(day) + '</div>';
 
     if (day) {
@@ -960,7 +982,6 @@
         '<div class="prog"><div class="bar2"><i style="width:' + p.pct + '%"></i></div>' +
         '<div class="lab"><span>' + p.exDone + ' of ' + p.exCount + ' exercises done</span><span>' + p.left + ' sets left</span></div></div>';
       if (c.warmup) html += warmRow();
-      html += pickerBlock(day);
       html += '<ul class="list" style="margin-top:var(--s3)">';
       for (var i = 0; i < ids.length; i++) {
         var ex = exById(ids[i]);
@@ -1041,9 +1062,9 @@
     if (wt) wt.addEventListener('click', tickWarmup);
     var rt = document.getElementById('runTick');
     if (rt) rt.addEventListener('click', tickRun);
-    var chooses = document.querySelectorAll('[data-choose]');
-    for (var ci = 0; ci < chooses.length; ci++) {
-      chooses[ci].addEventListener('click', function () { toggleChoose(this.getAttribute('data-choose')); });
+    var dones = document.querySelectorAll('[data-done]');
+    for (var di = 0; di < dones.length; di++) {
+      dones[di].addEventListener('click', function () { markDone(this.getAttribute('data-done')); });
     }
     var rm = document.getElementById('runMin');
     if (rm) {
