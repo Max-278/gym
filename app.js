@@ -604,15 +604,17 @@
     var badge = rightBadge;
     if (!badge) {
       if (done >= total) badge = '<span class="badge b-green">Done</span>';
-      else if (done) badge = '<span class="badge b-amber">' + done + ' of ' + total + '</span>';
-      else badge = '<span class="badge b-grey">' + total + ' sets</span>';
+      else if (done) badge = '<span class="badge b-amber">' + done + '/' + total + '</span>';
+      else badge = '';
     }
-    var easyTag = ex.easy ? '<span class="badge b-easy">EASY</span>' : '';
-    var threeD = ex.clip ? '<span class="badge b-blue">3D demo</span>' : '';
+    var tags = '';
+    if (ex.easy) tags += '<i class="tag">EASY</i>';
+    if (ex.clip) tags += '<i class="tag t-3d">3D demo</i>';
+    if (badge) tags += badge;
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
-      '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
-      '<span class="li-right">' + easyTag + threeD + badge +
+      '<span class="li-tx"><b>' + ex.name + '</b><small>' + sub + '</small>' + (tags ? '<span class="li-tags">' + tags + '</span>' : '') + '</span></a>' +
+      '<span class="li-right">' +
       '<button class="tick' + (done >= total ? ' on' : '') + '" data-done="' + ex.id + '" aria-label="Mark ' + ex.name + ' done">' + icon('check') + '</button>' +
       (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
       '</span></div></li>';

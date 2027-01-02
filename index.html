@@ -245,7 +245,18 @@
     font-variant-numeric:tabular-nums;letter-spacing:0.01em;white-space:nowrap;flex:none;
   }
   html{overflow-x:clip}
-  body{max-width:100%;overflow-x:clip}
+  body{max-width:100%;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+  .li{align-items:flex-start}
+  .li .chip{margin-top:2px}
+  .li-tx{min-width:0;flex:1;display:block}
+  .li-tx b{white-space:normal;overflow:visible;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.28}
+  .li-tx small{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+  .li-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+  .tag{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:var(--line-soft);color:var(--ink-2)}
+  .tag.t-3d{background:var(--accent-soft);color:var(--accent);letter-spacing:.02em}
+  .li-right{align-items:flex-start;gap:6px}
+  .li-right .tick{margin-left:0}
+  .rest{bottom:calc(var(--s4) + env(safe-area-inset-bottom))}
   .phead{min-width:0;flex-wrap:wrap}
   .phead > *{min-width:0}
   .phead .acts{flex-wrap:wrap;justify-content:flex-start}
@@ -671,8 +682,8 @@
     <button id="restSkip">Skip</button>
   </div>
 </div>
-<script src="data.js?v=22"></script>
-<script src="player.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="data.js?v=23"></script>
+<script src="player.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>
