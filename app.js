@@ -49,6 +49,11 @@
       runMin: s.runMin || (PLAN.run ? PLAN.run.min : 15),
       runSpeed: s.runSpeed || (PLAN.run ? PLAN.run.speed : 4),
       runIncline: s.runIncline || (PLAN.run ? PLAN.run.incline : 15),
+      runBlocks: (s.runBlocks && s.runBlocks.length) ? s.runBlocks : [{
+        min: s.runMin || (PLAN.run ? PLAN.run.min : 15),
+        speed: s.runSpeed || (PLAN.run ? PLAN.run.speed : 4),
+        incline: s.runIncline || (PLAN.run ? PLAN.run.incline : 15)
+      }],
       warmup: s.warmup !== false,
       armsNudge: s.armsNudge !== false,
       rest: typeof s.rest === 'number' ? s.rest : 0
@@ -370,7 +375,11 @@
     startActive(todaySessionId());
     var s = ensureSession(activeKey());
     if (!s.day) s.day = todaySessionId();
-    if (!s.run) s.run = { min: cfg().runMin };
+    if (!s.run) s.run = { done: false };
+    if (!s.run.blocks || !s.run.blocks.length) {
+      s.run.blocks = cfg().runBlocks.map(function (b) { return { min: b.min, speed: b.speed, incline: b.incline }; });
+    }
+    s.run.min = runTotal(s.run.blocks);
     s.run.done = !s.run.done;
     save();
     render();
@@ -390,6 +399,55 @@
       if (db.logs[lk] && db.logs[lk].date === key) delete db.logs[lk];
     }
     if (db.active && db.active.key === key) db.active = null;
+    save();
+    render();
+  }
+  /* The run is intervals: a list of blocks, each with its own minutes, speed and
+     incline. Total time is the sum, and the blocks live on the session so a reload
+     keeps them. */
+  function runBlocks() {
+    var s = sessionRec(activeKey());
+    if (s && s.run && s.run.blocks && s.run.blocks.length) return s.run.blocks;
+    return cfg().runBlocks;
+  }
+  function runTotal(blocks) {
+    var t = 0;
+    for (var i = 0; i < blocks.length; i++) t += parseInt(blocks[i].min, 10) || 0;
+    return t;
+  }
+  function ensureRunBlocks() {
+    startActive(todaySessionId());
+    var s = ensureSession(activeKey());
+    if (!s.run) s.run = { done: false };
+    if (!s.run.blocks || !s.run.blocks.length) {
+      s.run.blocks = cfg().runBlocks.map(function (b) { return { min: b.min, speed: b.speed, incline: b.incline }; });
+    }
+    s.run.min = runTotal(s.run.blocks);
+    return s.run;
+  }
+  function setBlockVal(i, key, v) {
+    var run = ensureRunBlocks();
+    var b = run.blocks[i];
+    if (!b) return;
+    var n = parseFloat(v);
+    if (isNaN(n) || n < 0) return;
+    b[key] = n;
+    run.min = runTotal(run.blocks);
+    save();
+  }
+  function addRunBlock() {
+    var run = ensureRunBlocks();
+    var last = run.blocks[run.blocks.length - 1] || { min: 5, speed: 4, incline: 15 };
+    run.blocks.push({ min: last.min, speed: last.speed, incline: last.incline });
+    run.min = runTotal(run.blocks);
+    save();
+    render();
+  }
+  function removeRunBlock(i) {
+    var run = ensureRunBlocks();
+    if (run.blocks.length <= 1) return;
+    run.blocks.splice(i, 1);
+    run.min = runTotal(run.blocks);
     save();
     render();
   }
@@ -722,7 +780,7 @@
       var last = lastSessionText();
       s += statCard('This week', sessionsThisWeek() + '<small>/' + c.weekly + '</small>', 'sessions logged', sessionsThisWeek() >= c.weekly ? 'good' : '', 'layers');
       s += statCard('Session sets', Math.min(p.done, p.total) + '<small>/' + p.total + '</small>', p.complete ? 'session complete' : (p.total ? p.left + ' left to log' : 'rest day'), '', 'check');
-      s += statCard('Run', run ? run.min + ' <small>min</small>' : '—', run ? 'done today' : c.runMin + ' min after the session', run ? 'good' : '', 'run');
+      s += statCard('Run', run ? run.min + ' <small>min</small>' : '—', run ? 'done today' : runTotal(runBlocks()) + ' min after the session', run ? 'good' : '', 'run');
       s += statCard('Last session', last ? last.when : 'none', last ? last.name : 'nothing logged yet', '', 'clock');
     } else if (view === 'settings') {
       s += statCard('Sessions', sessionsThisMonth(now.getFullYear(), now.getMonth()), 'in ' + MONF[now.getMonth()], '', 'layers');
@@ -901,7 +959,7 @@
       label = 'Session progress';
       big = Math.min(p.done, p.total) + '<small>/' + p.total + ' sets</small>';
       sub = day.name + ' · ' + Math.min(p.exDone, p.exCount) + ' of ' + p.exCount + ' exercises done · ' +
-        (p.complete ? 'done, ' + c.runMin + ' min run to finish' : c.runMin + ' min run to finish');
+        (p.complete ? 'done, ' + runTotal(runBlocks()) + ' min run to finish' : runTotal(runBlocks()) + ' min run to finish');
     } else {
       label = 'Rest day';
       big = '—';
@@ -1008,20 +1066,27 @@
     var s = sessionRec(activeKey());
     var run = (s && s.run) || null;
     var c = cfg();
-    var min = run && run.min ? run.min : c.runMin;
+    var blocks = runBlocks();
+    var total = runTotal(blocks);
     var done = Boolean(run && run.done);
     var r = PLAN.run || { min: 15, max: 20, speed: 4, incline: 15 };
-    var spd = run && run.speed ? run.speed : c.runSpeed;
-    var inc = run && run.incline ? run.incline : c.runIncline;
+    var rows = '';
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      rows += '<div class="blk">' +
+        '<span class="bn">' + (i + 1) + '</span>' +
+        '<label>min <input class="min" type="number" inputmode="numeric" min="0" step="1" data-blk="' + i + '" data-fld="min" value="' + b.min + '"></label>' +
+        '<label>speed <input class="min" type="number" inputmode="decimal" min="0" step="0.5" data-blk="' + i + '" data-fld="speed" value="' + b.speed + '"></label>' +
+        '<label>incline <input class="min" type="number" inputmode="numeric" min="0" step="1" data-blk="' + i + '" data-fld="incline" value="' + b.incline + '"></label>' +
+        (blocks.length > 1 ? '<button class="blkx" data-rmblk="' + i + '" aria-label="Remove block ' + (i + 1) + '">' + icon('x') + '</button>' : '') +
+        '</div>';
+    }
     return '<div class="step' + (done ? ' on' : '') + '">' +
       '<span class="ic">' + icon('run') + '</span>' +
-      '<div class="tx"><b>' + r.title + '</b>' +
-      '<small>Speed ' + spd + ', incline ' + inc + '. Walk 2 minutes at the end.</small>' +
-      '<span class="runset">' +
-      '<label>min <input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + min + '" id="runMin" aria-label="Minutes run"></label>' +
-      '<label>speed <input class="min" type="number" inputmode="decimal" min="0" step="0.5" value="' + spd + '" id="runSpeed" aria-label="Treadmill speed"></label>' +
-      '<label>incline <input class="min" type="number" inputmode="numeric" min="0" step="1" value="' + inc + '" id="runIncline" aria-label="Treadmill incline"></label>' +
-      '</span></div>' +
+      '<div class="tx"><b>' + r.title + ' · ' + total + ' min</b>' +
+      '<small>Intervals: set minutes, speed and incline per block. Walk 2 minutes at the end.</small>' +
+      '<div class="runblocks">' + rows +
+      '<button class="blkadd" id="runAddBlock">+ Add a block</button></div></div>' +
       '<button class="tick" id="runTick" aria-label="Mark run done">' + icon('check') + '</button></div>';
   }
 
@@ -1168,20 +1233,21 @@
     for (var di = 0; di < dones.length; di++) {
       dones[di].addEventListener('click', function () { markDone(this.getAttribute('data-done')); });
     }
-    var rm = document.getElementById('runMin');
-    if (rm) {
-      rm.addEventListener('input', function () { setRunMin(this.value); });
-      rm.addEventListener('blur', function () { render(); });
+    var blkInputs = app.querySelectorAll('[data-blk]');
+    for (var bi = 0; bi < blkInputs.length; bi++) {
+      blkInputs[bi].addEventListener('input', function () {
+        setBlockVal(parseInt(this.getAttribute('data-blk'), 10), this.getAttribute('data-fld'), this.value);
+      });
+      blkInputs[bi].addEventListener('blur', function () { render(); });
     }
-    var rs = document.getElementById('runSpeed');
-    if (rs) {
-      rs.addEventListener('input', function () { setRunVal('runSpeed', this.value); });
-      rs.addEventListener('blur', function () { render(); });
-    }
-    var ri = document.getElementById('runIncline');
-    if (ri) {
-      ri.addEventListener('input', function () { setRunVal('runIncline', this.value); });
-      ri.addEventListener('blur', function () { render(); });
+    var blkAdd = document.getElementById('runAddBlock');
+    if (blkAdd) blkAdd.addEventListener('click', addRunBlock);
+    var blkRm = app.querySelectorAll('[data-rmblk]');
+    for (var bj = 0; bj < blkRm.length; bj++) {
+      blkRm[bj].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        removeRunBlock(parseInt(this.getAttribute('data-rmblk'), 10));
+      });
     }
     side.innerHTML = sideStats('today', day) + activityCard(5);
   }
