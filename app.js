@@ -962,9 +962,12 @@
     var sessNo = day ? (ROT.indexOf(day.id) + 1) : 0;
     var sub = day
       ? 'Session ' + sessNo + ' of ' + ROT.length + ' · ' + ids.length + ' exercises · warm-up first, ' + c.runMin + ' min run last' +
-        (running ? ' · <span id="sessClock">' + elapsedText(running.rec) + '</span> on the clock' : ' · next in the cycle')
+        (running ? '' : ' · next in the cycle')
       : dateLine + ' · no session running. Pick one below if you feel good.';
-    var acts = '<button class="btn ghost" id="headSwap">Swap' + icon('swap') + '</button>';
+    var acts = running && running.rec.startedAt
+      ? '<span class="clockpill" id="sessClock">' + elapsedText(running.rec) + '</span>'
+      : '';
+    acts += '<button class="btn ghost" id="headSwap">Swap' + icon('swap') + '</button>';
     if (day) acts += '<button class="btn" id="headStart">' + (running && running.rec.startedAt ? 'Running' : (p.done ? 'Continue' : 'Start')) + icon('plus') + '</button>';
     if (running) acts += '<button class="btn ghost" id="headFinish">Stop</button>';
     var html = phead(title, sub, acts);
