@@ -607,6 +607,7 @@
       else if (done) badge = '<span class="badge b-amber">' + done + ' of ' + total + '</span>';
       else badge = '<span class="badge b-grey">' + total + ' sets</span>';
     }
+    var easyTag = ex.easy ? '<span class="badge b-easy">EASY</span>' : '';
     var threeD = ex.clip ? '<span class="badge b-blue">3D</span>' : '';
     var demo = '';
     if (ex.video && ex.video.id) {
@@ -617,7 +618,7 @@
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
       '<span style="min-width:0"><b>' + ex.name + '</b><small>' + sub + '</small></span></a>' +
-      '<span class="li-right">' + threeD + badge +
+      '<span class="li-right">' + easyTag + threeD + badge +
       '<button class="tick' + (done >= total ? ' on' : '') + '" data-done="' + ex.id + '" aria-label="Mark ' + ex.name + ' done">' + icon('check') + '</button>' +
       (removable ? '<button class="rm" data-rm="' + ex.id + '" aria-label="Remove from today">' + icon('x') + '</button>' : '') +
       '</span></div>' + demo + '</li>';
