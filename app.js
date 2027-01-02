@@ -192,6 +192,24 @@
     return (s && s.run && s.run.done) ? s.run : null;
   }
   function trainedOn(key) { return Boolean(bydate()[key]) || Boolean(runOn(key)); }
+  /* Two records can exist for one visit: a session started at 00:30 was keyed by the
+     calendar date before the 4am rule, and its logs may sit on the key either side.
+     Normalise every key to the visit it belongs to so nothing is counted twice. */
+  function visitKeyFor(key) {
+    var s = db.sessions[key];
+    var t = s && (s.startedAt || s.started);
+    if (!t) return key;
+    return keyOf(new Date(t - 4 * 3600 * 1000));
+  }
+  function trainedVisits() {
+    var out = {}, keys = Object.keys(db.sessions).concat(Object.keys(bydate()));
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!trainedOn(k)) continue;
+      out[visitKeyFor(k)] = true;
+    }
+    return out;
+  }
   function loggedDayOn(key) {
     var s = sessionRec(key);
     if (s && s.day) return s.day;
@@ -204,8 +222,17 @@
     return null;
   }
   function lastTrainedKey() {
-    var keys = Object.keys(bydate()).sort();
-    for (var i = keys.length - 1; i >= 0; i--) if (trainedOn(keys[i])) return keys[i];
+    var visits = trainedVisits();
+    var keys = Object.keys(visits).sort();
+    for (var i = keys.length - 1; i >= 0; i--) {
+      var vk = keys[i];
+      // prefer the record that actually carries the visit's data
+      if (trainedOn(vk)) return vk;
+      for (var rk in db.sessions) {
+        if (visitKeyFor(rk) === vk && (trainedOn(rk) || db.sessions[rk].done)) return rk;
+      }
+      return vk;
+    }
     return null;
   }
   function nextSessionId() {
@@ -355,6 +382,17 @@
     s.run.min = Math.max(0, parseInt(v, 10) || 0);
     save();
   }
+  function deleteEntry(key) {
+    if (!key) return;
+    if (!confirm('Delete this session from your history? The sets logged that day go too.')) return;
+    delete db.sessions[key];
+    for (var lk in db.logs) {
+      if (db.logs[lk] && db.logs[lk].date === key) delete db.logs[lk];
+    }
+    if (db.active && db.active.key === key) db.active = null;
+    save();
+    render();
+  }
   function setRunVal(key, v) {
     var n = parseFloat(v);
     if (isNaN(n) || n < 0) return;
@@ -461,17 +499,18 @@
     var dow = (now.getDay() + 6) % 7;
     var monday = new Date(now.getTime());
     monday.setDate(monday.getDate() - dow);
-    var n = 0;
+    var visits = trainedVisits(), n = 0;
     for (var i = 0; i < 7; i++) {
       var d = new Date(monday.getTime());
       d.setDate(d.getDate() + i);
-      if (trainedOn(keyOf(d))) n++;
+      if (visits[keyOf(d)]) n++;
     }
     return n;
   }
   function sessionsThisMonth(y, m) {
     var n = 0;
-    var keys = Object.keys(bydate());
+    var visits = trainedVisits();
+    var keys = Object.keys(visits);
     for (var i = 0; i < keys.length; i++) {
       var p = keys[i].split('-');
       if (parseInt(p[0], 10) === y && parseInt(p[1], 10) === m + 1 && trainedOn(keys[i])) n++;
@@ -1202,6 +1241,15 @@
   }
 
   /* ---------- calendar ---------- */
+  function wireHistoryDelete() {
+    var xs = app.querySelectorAll('[data-del]');
+    for (var i = 0; i < xs.length; i++) {
+      xs[i].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        deleteEntry(this.getAttribute('data-del'));
+      });
+    }
+  }
   function renderCalendar() {
     var now = new Date();
     if (!calMonth) calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -1251,6 +1299,7 @@
         var lenTxt = (srec && srec.minutes) ? ' · ' + (srec.minutes >= 60 ? Math.floor(srec.minutes / 60) + 'h ' + (srec.minutes % 60) + 'm' : srec.minutes + ' min') : '';
         html += '<div class="sess"><button class="s1"><b>' + sessionNameOn(dk) + '</b>' +
           '<span class="d">' + WD[dObj.getDay()].slice(0, 3) + ' ' + dObj.getDate() + ' ' + MON[dObj.getMonth()] + ' · ' + setCount + ' sets · ' + fmtVol(volumeOn(dk)) + lenTxt + '</span></button>' +
+          '<button class="hx" data-del="' + dk + '" aria-label="Delete this entry">' + icon('x') + '</button>' +
           '<div class="body">';
         for (var t = 0; t < logs.length; t++) {
           var l = logs[t], ex = exById(l.ex), parts = [];
@@ -1276,6 +1325,7 @@
       sess[q].addEventListener('click', function () { this.parentNode.classList.toggle('open'); });
     }
     side.innerHTML = sideStats('calendar', todayDay()) + activityCard(4);
+    wireHistoryDelete();
   }
 
   /* ---------- diet ---------- */
@@ -1744,10 +1794,54 @@
     reader.readAsText(f);
   }
 
+  /* ---------- history imported from before the site ---------- */
+  /* Added once, only where nothing exists yet, so it merges with whatever is on the
+     phone and never touches an open session. */
+  var SEED_HISTORY = {
+    version: 1,
+    sessions: [
+      { key: '2026-12-26', day: 1, note: 'legs' },
+      { key: '2026-12-27', day: 5, note: 'abs and arms' },
+      {
+        key: '2026-12-28', day: 2, note: 'chest',
+        run: { min: 15, done: true, speed: 4, incline: 15 },
+        logs: {
+          pecdeck: [{ w: '39', r: '12' }, { w: '39', r: '12' }, { w: '32', r: '12' }],
+          inclinedb: [{ w: '21.3', r: '8' }, { w: '21.3', r: '8' }, { w: '21.3', r: '5' }],
+          dbbench: [{ w: '20', r: '5' }, { w: '10', r: '8' }, { w: '10', r: '8' }],
+          chestpress: [{ w: '18', r: '6' }]
+        }
+      }
+    ]
+  };
+  function applySeedHistory() {
+    if ((db.seedVersion || 0) >= SEED_HISTORY.version) return;
+    for (var i = 0; i < SEED_HISTORY.sessions.length; i++) {
+      var sd = SEED_HISTORY.sessions[i];
+      if (!db.sessions[sd.key]) {
+        db.sessions[sd.key] = { day: sd.day, done: true, imported: true };
+      }
+      if (sd.run && !db.sessions[sd.key].run) db.sessions[sd.key].run = sd.run;
+      if (sd.logs) {
+        for (var exId in sd.logs) {
+          var lk = sd.key + '|' + exId;
+          if (db.logs[lk]) continue;
+          var sets = sd.logs[exId].map(function (x) {
+            return { w: x.w, r: x.r, done: true };
+          });
+          db.logs[lk] = { date: sd.key, ex: exId, sets: sets, imported: true };
+        }
+      }
+    }
+    db.seedVersion = SEED_HISTORY.version;
+    save();
+  }
+
   /* ---------- boot ---------- */
   initTheme();
   // Coming back to the site mid-session must land on the session, not on the last
   // tab he happened to be looking at. iOS restores the old #/plan URL, so fix it here.
+  applySeedHistory();
   (function () {
     if (!activeRec()) return;
     var h = location.hash.replace(/^#/, '');
