@@ -1237,6 +1237,11 @@
     for (var bi = 0; bi < blkInputs.length; bi++) {
       blkInputs[bi].addEventListener('input', function () {
         setBlockVal(parseInt(this.getAttribute('data-blk'), 10), this.getAttribute('data-fld'), this.value);
+        // keep the total honest while he is still typing
+        var mins = app.querySelectorAll('[data-fld="min"]'), t = 0;
+        for (var m2 = 0; m2 < mins.length; m2++) t += parseInt(mins[m2].value, 10) || 0;
+        var head = app.querySelector('.step .tx b');
+        if (head) head.textContent = 'Run to finish · ' + t + ' min';
       });
       blkInputs[bi].addEventListener('blur', function () { render(); });
     }
