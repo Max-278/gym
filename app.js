@@ -20,7 +20,7 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONF = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var ROT = (PLAN && PLAN.rotation) || [1, 2, 3, 4, 5];
-  var player = null, calMonth = null, heroView = 'session', addPanel = false, clock = null;
+  var player = null, calMonth = null, heroView = 'session', addPanel = false, clock = null, showRemoved = false;
 
   /* ---------- storage ---------- */
   function readDb() {
@@ -262,9 +262,29 @@
     save();
     render();
   }
+  function removedIds() {
+    var s = sessionRec(activeKey());
+    return (s && s.removed) ? s.removed : [];
+  }
+  function hideEx(id) {
+    var s = ensureSession(activeKey());
+    if (!s.removed) s.removed = [];
+    if (s.removed.indexOf(id) < 0) s.removed.push(id);
+    save();
+    render();
+  }
+  function restoreEx(id) {
+    var s = sessionRec(activeKey());
+    if (!s || !s.removed) return;
+    var i = s.removed.indexOf(id);
+    if (i >= 0) s.removed.splice(i, 1);
+    save();
+    render();
+  }
   function sessionExIds(day) {
     if (!day) return [];
-    return dayOptions(day).concat(extrasToday());
+    var gone = removedIds();
+    return dayOptions(day).concat(extrasToday()).filter(function (id) { return gone.indexOf(id) < 0; });
   }
   function exFullyDone(ex) {
     return doneSets(ex.id) >= setsOf(ex);
@@ -543,24 +563,6 @@
   /* ---------- routing ---------- */
   window.addEventListener('hashchange', render);
 
-  /* Warm-up demos load only when he taps one: a thumbnail first, then the player. */
-  document.addEventListener('click', function (e) {
-    var b = e.target && e.target.closest ? e.target.closest('.warm-watch') : null;
-    if (!b) return;
-    var id = b.getAttribute('data-vid');
-    if (!id) return;
-    var box = document.createElement('div');
-    box.className = 'warm-vid';
-    var f = document.createElement('iframe');
-    f.src = 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&rel=0&modestbranding=1&playsinline=1';
-    f.title = b.getAttribute('data-title') || 'Warm-up demo';
-    f.loading = 'lazy';
-    f.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
-    f.setAttribute('allowfullscreen', '');
-    f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    box.appendChild(f);
-    b.parentNode.replaceChild(box, b);
-  });
   function route() {
     var h = location.hash.replace(/^#/, '');
     if (h.indexOf('/ex/') === 0) return { view: 'ex', id: h.slice(4) };
@@ -608,9 +610,9 @@
     var threeD = ex.clip ? '<span class="badge b-blue">3D</span>' : '';
     var demo = '';
     if (ex.video && ex.video.id) {
-      demo = '<div class="exdemo"><button class="warm-watch" data-vid="' + ex.video.id + '" data-title="' + (ex.name + ' demo') + '">' +
+      demo = '<div class="exdemo"><a class="warm-watch" href="https://www.youtube.com/watch?v=' + ex.video.id + '" target="_blank" rel="noopener noreferrer">' +
         '<img class="warm-thumb" src="https://i.ytimg.com/vi/' + ex.video.id + '/mqdefault.jpg" alt="" loading="lazy" width="64" height="36">' +
-        '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (ex.video.channel || '') + '</small></span></button></div>';
+        '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (ex.video.channel || '') + '</small></span></a></div>';
     }
     return '<li><div class="li"><a class="li-main" href="#/ex/' + ex.id + '" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1">' +
       '<span class="chip">' + icon('dumbbell') + '</span>' +
@@ -932,15 +934,8 @@
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       var text = typeof it === 'string' ? it : it.text;
-      var v = (it && typeof it === 'object' && it.video) ? it.video : null;
       html += '<li><span class="warm-n">' + (i + 1) + '</span><div class="warm-body">' +
-        '<span class="warm-text">' + text + '</span>';
-      if (v && v.id) {
-        html += '<button class="warm-watch" data-vid="' + v.id + '" data-title="' + (v.title || 'Warm-up demo') + '">' +
-          '<img class="warm-thumb" src="https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg" alt="" loading="lazy" width="64" height="36">' +
-          '<span class="warm-watch-tx"><b>Watch the demo</b><small>' + (v.channel || '') + '</small></span></button>';
-      }
-      html += '</div></li>';
+        '<span class="warm-text">' + text + '</span></div></li>';
     }
     return html + '</ol></div>';
   }
@@ -998,8 +993,22 @@
       for (var i = 0; i < ids.length; i++) {
         var ex = exById(ids[i]);
         if (!ex) continue;
-        var isExtra = day.exercises.indexOf(ex.id) < 0;
-        html += exerciseRow(ex, null, isExtra);
+        html += exerciseRow(ex, null, true);
+      }
+      var goneIds = removedIds();
+      if (goneIds.length) {
+        html += '<li class="removed-li"><button class="removed-toggle" id="showRemoved">' +
+          (showRemoved ? 'Hide removed' : 'Show ' + goneIds.length + ' removed') + '</button></li>';
+        if (showRemoved) {
+          for (var g = 0; g < goneIds.length; g++) {
+            var gex = exById(goneIds[g]);
+            if (!gex) continue;
+            html += '<li class="is-removed"><div class="li"><span class="li-main" style="display:flex;align-items:center;gap:var(--s3);min-width:0;flex:1;opacity:.55">' +
+              '<span class="chip">' + icon('dumbbell') + '</span>' +
+              '<span style="min-width:0"><b>' + gex.name + '</b><small>removed from this session</small></span></span>' +
+              '<span class="li-right"><button class="tick" data-restore="' + gex.id + '" aria-label="Put ' + gex.name + ' back">' + icon('plus') + '</button></span></div></li>';
+          }
+        }
       }
       html += '</ul>';
       html += addOnsBlock(day);
@@ -1060,9 +1069,18 @@
     for (var r = 0; r < rms.length; r++) {
       rms[r].addEventListener('click', function (ev) {
         ev.preventDefault();
-        toggleExtra(this.getAttribute('data-rm'));
+        hideEx(this.getAttribute('data-rm'));
       });
     }
+    var rests = app.querySelectorAll('[data-restore]');
+    for (var rr = 0; rr < rests.length; rr++) {
+      rests[rr].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        restoreEx(this.getAttribute('data-restore'));
+      });
+    }
+    var sr = document.getElementById('showRemoved');
+    if (sr) sr.addEventListener('click', function () { showRemoved = !showRemoved; render(); });
     var at = document.getElementById('addToggle');
     if (at) at.addEventListener('click', function () { addPanel = !addPanel; render(); });
     var adds = app.querySelectorAll('[data-add]');

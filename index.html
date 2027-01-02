@@ -244,6 +244,17 @@
     background:var(--accent-soft);color:var(--accent);font-size:13px;font-weight:600;
     font-variant-numeric:tabular-nums;letter-spacing:0.01em;white-space:nowrap;flex:none;
   }
+  html{overflow-x:clip}
+  body{max-width:100%;overflow-x:clip}
+  .phead{min-width:0;flex-wrap:wrap}
+  .phead > *{min-width:0}
+  .phead .acts{flex-wrap:wrap;justify-content:flex-start}
+  .stats{min-width:0}
+  .stat{min-width:0;overflow:hidden}
+  .removed-toggle{width:100%;margin:8px 0 2px;padding:9px 12px;border:1px dashed var(--line);border-radius:10px;background:transparent;color:var(--ink-3);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+  .removed-toggle:hover{color:var(--ink)}
+  .removed-li{padding:0 var(--s4)}
+  .is-removed .li{border-top:1px solid var(--line-soft)}
   .exdemo{padding:0 var(--s4) var(--s3)}
   .exdemo .warm-watch{width:100%}
   .exdemo .warm-vid{width:100%}
@@ -656,8 +667,8 @@
     <button id="restSkip">Skip</button>
   </div>
 </div>
-<script src="data.js?v=17"></script>
-<script src="player.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="data.js?v=18"></script>
+<script src="player.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
