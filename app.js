@@ -142,7 +142,7 @@
   }
   function todaySessionId() {
     var p = db.pick[todayKey()];
-    if (p !== undefined && p !== null) return p;
+    if (typeof p === 'number' && isFinite(p) && dayById(p)) return p;
     return nextSessionId();
   }
   function todayDay() { var id = todaySessionId(); return id ? dayById(id) : null; }
@@ -789,7 +789,7 @@
       if (!ex) continue;
       var n = chosen.indexOf(opts[i]);
       var on = n >= 0;
-      html += '<button class="pick' + (on ? ' on' : '') + '" data-pick="' + ex.id + '">' +
+      html += '<button class="pick' + (on ? ' on' : '') + '" data-choose="' + ex.id + '">' +
         '<span class="pick-n">' + (on ? (n + 1) : '+') + '</span>' +
         '<span class="pick-tx"><b>' + ex.name + '</b><small>' + ex.sets + ' × ' + ex.reps + ' · start ' + ex.start + '</small></span>' +
         '</button>';
@@ -940,9 +940,9 @@
     if (wt) wt.addEventListener('click', tickWarmup);
     var rt = document.getElementById('runTick');
     if (rt) rt.addEventListener('click', tickRun);
-    var picks = document.querySelectorAll('[data-pick]');
-    for (var pi = 0; pi < picks.length; pi++) {
-      picks[pi].addEventListener('click', function () { toggleChoose(this.getAttribute('data-pick')); });
+    var chooses = document.querySelectorAll('[data-choose]');
+    for (var ci = 0; ci < chooses.length; ci++) {
+      chooses[ci].addEventListener('click', function () { toggleChoose(this.getAttribute('data-choose')); });
     }
     var rm = document.getElementById('runMin');
     if (rm) {
