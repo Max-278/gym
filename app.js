@@ -190,6 +190,7 @@
     return chosenIds(day).concat(extrasToday());
   }
   function pickSession(id) {
+    pickNote = '';
     db.pick[todayKey()] = id;
     if (id) {
       var s = ensureSession(todayKey());
@@ -742,7 +743,7 @@
     for (var i = 0; i < PLAN.days.length; i++) {
       var d = PLAN.days[i];
       html += '<button data-pick="' + d.id + '"' + (cur === d.id ? ' aria-pressed="true"' : '') + '>' + d.name +
-        '<em>' + d.exercises.length + '</em></button>';
+        '<em>' + dayOptions(d).length + '</em></button>';
     }
     html += '<button data-pick="0"' + (cur === 0 ? ' aria-pressed="true"' : '') + '>Rest</button>';
     return html + '</div>';
